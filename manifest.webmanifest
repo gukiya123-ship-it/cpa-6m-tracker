@@ -1,0 +1,26 @@
+{
+  "id": "/cpa-6m-tracker/",
+  "name": "CPA 2차 6개월 공부 점검",
+  "short_name": "CPA 6M",
+  "description": "CPA 2차 4유예 6개월(25주) 공부 시간·교재 진도·기출 O/△/X·주차별 체크리스트를 매일 점검하는 트래커",
+  "lang": "ko",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "portrait",
+  "background_color": "#f6f4fb",
+  "theme_color": "#f6f4fb",
+  "categories": ["education", "productivity"],
+  "icons": [
+    { "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "./icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "오늘 공부 기록", "short_name": "오늘", "url": "./#today", "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "주차별 체크리스트", "short_name": "주차", "url": "./#plan", "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "기출 O/△/X", "short_name": "기출", "url": "./#exam", "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}
