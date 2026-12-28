@@ -11,3 +11,5 @@ signing.properties
 
 # 로컬 빌드 부산물
 .kotlin/
+?/
+.android/
