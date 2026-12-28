@@ -460,7 +460,7 @@
     if (!el) return;
     const t = state.timer;
     const ms = timerElapsedMs();
-    const show = (t.running || ms > 0) && ui.tab !== 'today';
+    const show = (t.running || ms > 0) && (ui.tab !== 'today' || ui.todaySub !== 'summary');
     el.hidden = !show;
     if (!show) return;
     const sid = t.subject || 'audit';
@@ -593,6 +593,45 @@
   }
 
   /* ================================================================ TODAY */
+  // Navigation is ephemeral. Keep it out of the saved study record.
+  const positions = new Map();
+  function switcher(key, labels, initial = 0) {
+    const index = Math.min(positions.get(key) ?? initial, labels.length - 1);
+    positions.set(key, index);
+    return '<div class="switcher">' + labels.map((label, i) =>
+      '<button data-action="view" data-key="' + esc(key) + '" data-index="' + i +
+      '" aria-pressed="' + (i === index) + '">' + esc(label) + '</button>'
+    ).join('') + '</div>';
+  }
+
+  function panels(key, groups) {
+    const bar = switcher(key, groups.map(group => group[0]));
+    return bar + groups[positions.get(key)][1];
+  }
+
+  function paginate(root, selector, key, size, label, anchor) {
+    const rows = Array.from(root.querySelectorAll(selector));
+    const count = Math.ceil(rows.length / size);
+    if (count <= 1) return;
+    const page = Math.min(positions.get(key) || 0, count - 1);
+    positions.set(key, page);
+    rows.forEach((row, i) => row.hidden = Math.floor(i / size) !== page);
+    const bar = document.createElement('div');
+    bar.className = 'pager';
+    const arrow = (delta, text) => '<button data-action="view" data-key="' + esc(key) +
+      '" data-index="' + (page + delta) + '"' +
+      (page + delta < 0 || page + delta >= count ? ' disabled' : '') + '>' + text + '</button>';
+    bar.innerHTML = arrow(-1, '‹ 이전') + '<select aria-label="페이지 선택">' +
+      Array.from({length: count}, (_, i) => '<option value="' + i + '"' +
+        (page === i ? ' selected' : '') + '>' + (label ? esc(label(rows[i * size])) + ' · ' : '') +
+        (i + 1) + ' / ' + count + '</option>').join('') + '</select>' + arrow(1, '다음 ›');
+    bar.querySelector('select').onchange = e => {
+      positions.set(key, Number(e.target.value));
+      renderActiveTab();
+    };
+    (anchor || rows[0].parentElement).after(bar);
+  }
+
   function renderToday() {
     const k = todayKey();
     const p = period();
@@ -670,7 +709,7 @@
       const heroHtml =
         '<div class="hero-toss">' +
           '<div class="hero-dday">' + dday + '</div>' +
-          '<div class="hero-meta">' + examRange + ' · ' + applyRange + '</div>' +
+          '<div class="hero-meta">' + examRange + '<br>' + applyRange + '</div>' +
           '<div class="hero-pct" aria-label="교재 진도 ' + ov + '%"><b>' + ov + '%</b><span>진도</span></div>' +
         '</div>';
 
@@ -903,6 +942,10 @@
 
     const el = $('#tab-today');
     el.innerHTML = subnav + body;
+    updateMiniTimer();
+    paginate(el, '.routine-big', 'routine-' + (ui.routineBlock || routineAutoBlock()), 6);
+    paginate(el, '.done-tile', 'completed', 10);
+    paginate(el, '.ex-big', 'exercise', 5);
   }
 
   function weakRowHtml(u, compact) {
@@ -973,8 +1016,9 @@
           '<div class="stage-goal">' + esc(sg.goal) + '</div>' +
           '<div class="stage-tasks">' + tasks + '</div>' +
         '</div>';
-      }).join('');
-      const roadmapHtml = '<div class="sec-head"><h2>3단계 로드맵</h2><span class="sec-sub">교재 순서·시기별 흐름</span></div>' + stageCards;
+      });
+      const stageBar = switcher('stage', PD.stages.map(s => s.name), clamp(st.num - 1, 0, 2));
+      const roadmapHtml = stageBar + stageCards[positions.get('stage')];
 
       /* books */
       const bookCards = PD.subjects.map((s) => {
@@ -1022,9 +1066,10 @@
           '</div>' +
           '<div class="book-list">' + (cards || '<div class="empty">교재가 없어요. + 로 추가하세요.</div>') + '</div>' +
         '</div>';
-      }).join('');
-      const booksHtml = '<div class="sec-head"><h2>교재 진도</h2><span class="sec-sub">슬라이더·체크로 조정 · ✎ 로 편집</span></div>' + bookCards;
-      body = summaryHtml + roadmapHtml + booksHtml;
+      });
+      const booksBar = switcher('books', ['전체', ...PD.subjects.map(s => s.short)]);
+      const selected = positions.get('books');
+      body = booksBar + (selected ? bookCards[selected - 1] : summaryHtml + roadmapHtml);
     } else if (sub === 'weak') {
       const weakCards = PD.subjects.map((s) => {
         const list = state.weakUnits.filter((u) => u.subject === s.id).slice().sort((a, b) => WEAK_ORDER.indexOf(a.status) - WEAK_ORDER.indexOf(b.status));
@@ -1039,16 +1084,19 @@
           (list.length ? '<div class="weak-list">' + list.map((u) => weakRowHtml(u, false)).join('') + '</div>'
             : '<div class="weak-empty"><span>' + esc(hint) + '</span><button type="button" class="btn btn-soft btn-sm" data-action="weak-add" data-subject="' + s.id + '">＋ 단원 추가</button></div>') +
         '</div>';
-      }).join('');
+      });
       body =
         '<div class="sec-head"><h2>취약 단원 집중 관리</h2><span class="sec-sub">위험 ' + wStats.danger.length + ' · 주의 ' + wStats.caution.length + ' · 정복 ' + wStats.done.length + '</span></div>' +
         '<div class="weak-tip">단원 옆 버튼을 누를 때마다 <b>위험 → 주의 → 정복</b> · 최근 복습일이 오늘로 기록돼요.</div>' +
-        weakCards;
+        switcher('weak', PD.subjects.map(s => s.short + ' ' + state.weakUnits.filter(u => u.subject === s.id).length),
+          Math.max(0, PD.subjects.findIndex(s => state.weakUnits.some(u => u.subject === s.id)))) +
+        weakCards[positions.get('weak')];
     } else {
       /* 25주차 — 범위 버튼(1~6 / 7~14 / 15~25) + 버튼형 주차 목록 → 탭하면 주차 체크 바텀시트 */
       const cwText = cw >= 1 && cw <= 25 ? '이번 주 ' + cw + '주차' : (cw < 1 ? '개강 전' : '25주 종료');
       const ranges = [['1-6', '1~6주'], ['7-14', '7~14주'], ['15-25', '15~25주']];
-      let rng = ui.weeksRange;
+      if (state.weeks.some(w => w.num > 25)) ranges.push(['26-99', '추가']);
+      let rng = ranges.some(r => r[0] === ui.weeksRange) ? ui.weeksRange : null;
       if (!rng) rng = (cw >= 1 && cw <= 6) ? '1-6' : (cw >= 7 && cw <= 14 ? '7-14' : '15-25');
       const ab = rng.split('-').map(Number);
       const rangeSeg =
@@ -1079,7 +1127,16 @@
       body = rangeSeg + sumHtml + '<div class="week-grid">' + tiles + '</div>';
     }
 
-    $('#tab-plan').innerHTML = subnav + body;
+    const root = $('#tab-plan');
+    root.innerHTML = subnav + body;
+    const hasProblems = root.querySelector('.nine-grid');
+    paginate(root, '.book-card', 'book-' + positions.get('books'), hasProblems ? 1 : 2,
+      row => row.querySelector('.book-title').textContent.slice(0, 9));
+    for (const book of root.querySelectorAll('.book-card:not([hidden])')) {
+      paginate(book, '.nine-btn', 'problems-' + book.dataset.book, 9);
+    }
+    paginate(root, '.weak-list > *', 'unit-' + positions.get('weak'), 4);
+    paginate(root, '.week-tile', 'week-' + ui.weeksRange, 8);
   }
 
   /* ================================================================= EXAM */
@@ -1097,7 +1154,7 @@
     const xPct = tot ? Math.max(0, 100 - oPct - dPct) : 0;
 
     const infoHtml =
-      '<details class="card info-card"><summary>O / △ / X 기준 보기</summary>' +
+      '<details open class="card info-card"><summary>O / △ / X 기준 보기</summary>' +
         '<div class="info-list">' +
           '<div><span class="mark-chip o">O</span><span><b>바로 버림</b> — 보자마자 10초 안에 풀이 틀 떠오르고 실수 없이 맞힘</span></div>' +
           '<div><span class="mark-chip d">△</span><span><b>2회독</b> — 맞혔는데 헤맸거나 시간이 오래 걸림</span></div>' +
@@ -1115,7 +1172,7 @@
     }).join('');
 
     const filterHtml =
-      '<div class="filter-row"><div class="seg ' + (sf === 'all' ? 'seg5' : 'seg5') + '">' + subjChips + '</div></div>' +
+      '<div class="filter-row"><div class="seg seg5">' + subjChips + '</div></div>' +
       '<div class="filter-row"><div class="seg seg4">' + gradeChips + '</div></div>';
 
     const summaryHtml =
@@ -1157,9 +1214,24 @@
           '<button type="button" class="link-btn" data-action="exam-add" data-subject="' + s.id + '">＋ 회차 추가</button></div>' +
         '<div class="exam-list">' + (cards || '<div class="card empty">' + (gf !== 'all' ? MARK_LABEL[gf] + ' 표시가 있는 회차가 없어요.' : '회차가 없어요. "＋ 회차 추가"로 만들어 보세요.') + '</div>') + '</div>' +
       '</div>';
-    }).join('');
+    });
 
-    $('#tab-exam').innerHTML = infoHtml + filterHtml + summaryHtml + sections;
+    const root = $('#tab-exam');
+    root.innerHTML = panels('examMode', [
+      ['문제 기록', filterHtml + summaryHtml + sections.join('')],
+      ['채점 기준', infoHtml]
+    ]);
+    if (positions.get('examMode') !== 0) return;
+    paginate(root, '.exam-card', 'exam-' + sf + '-' + gf, 1, row => {
+      const subject = subjectShort(row.closest('.exam-section').dataset.subject);
+      return subject + ' ' + row.querySelector('.exam-name b').textContent.replace('학년도', '') +
+        ' ' + row.querySelector('.exam-round').textContent;
+    }, root.lastElementChild);
+    const active = root.querySelector('.exam-card:not([hidden])');
+    const current = active ? active.closest('.exam-section') : root.querySelector('.exam-section');
+    for (const section of root.querySelectorAll('.exam-section')) {
+      section.hidden = section !== current;
+    }
   }
 
   /* ================================================================ STATS */
@@ -1571,18 +1643,19 @@
     }).join('') : '<div class="empty card">아직 저장한 리뷰가 없어요. 첫 주가 끝나면 꼭 한 줄 남겨 보세요.</div>';
 
     const reviewsHtml =
-      '<div class="sec-head"><h2>주간 셀프 리뷰</h2><span class="sec-sub">잘한 점 · 밀린 이유 · 다음 주 수정 1줄</span></div>' +
-      reviewFormHtml +
       '<div class="sec-head sub"><h2>리뷰 히스토리</h2><span class="sec-sub">' + history.length + '주 기록</span></div>' +
-      historyHtml;
+      '<div class="history">' + historyHtml + '</div>';
 
     const statsSubnav = subnavHtml([
       { scope: 'stats', val: 'core', label: '핵심·원가', active: ui.statsSub === 'core' },
       { scope: 'stats', val: 'charts', label: '차트·리뷰', active: ui.statsSub === 'charts' }
     ]);
-    const coreHtml = streakHtml + focusStatHtml + costStatHtml + weekGoalHtml + diagHtml;
-    const chartsHtml = chartHtml + shareHtml + reviewsHtml;
-    $('#tab-stats').innerHTML = statsSubnav + (ui.statsSub === 'charts' ? chartsHtml : coreHtml);
+    const root = $('#tab-stats');
+    root.innerHTML = statsSubnav + (ui.statsSub === 'charts'
+      ? panels('charts', [['시간', chartHtml], ['비중', shareHtml], ['리뷰', reviewFormHtml], ['기록', reviewsHtml]])
+      : panels('core', [['요약', streakHtml + weekGoalHtml], ['집중·원가', focusStatHtml + costStatHtml], ['진단', diagHtml]]));
+    paginate(root, '.diag-item', 'diagnosis', 4);
+    paginate(root, '.review-item', 'reviews', 1);
   }
 
   /* ============================================================= SETTINGS */
@@ -1669,7 +1742,11 @@
         '<div class="gt-note">새 버전이 배포되면 앱을 열 때 자동으로 감지해 토스트로 알리고 새로고침해요. 홈 화면에 추가하면 앱처럼 열려요 (Chrome ⋮ → 홈 화면에 추가).</div>' +
       '</div>';
 
-    $('#tab-settings').innerHTML = periodCard + goalCard + principleCard + dataCard + infoCard;
+    const root = $('#tab-settings');
+    root.innerHTML = panels('settings', [
+      ['일정', periodCard], ['목표', goalCard], ['원칙', principleCard], ['데이터', dataCard], ['정보', infoCard]
+    ]);
+    paginate(root, '.check-list > *', 'principles', 6);
   }
 
   /* ------------------------------------------------------- render switch */
@@ -1705,6 +1782,7 @@
     $('#sheetTitle').textContent = config.title;
     $('#sheetBody').innerHTML = config.html;
     $('#sheetBackdrop').hidden = false;
+    $('.sheet').scrollTop = 0;
     document.body.classList.add('no-scroll');
   }
   function closeSheet() {
@@ -2075,10 +2153,11 @@
         w.dateText = dateText; w.note = fv(fd, 'note');
       } else {
         const n = Math.round(num(fv(fd, 'num'), 0));
-        if (n < 1) return toast('주차 번호를 1 이상으로 넣어 주세요');
+        if (n < 1 || n > 99) return toast('1~99 사이의 주차를 넣어 주세요');
         if (state.weeks.some((x) => x.num === n)) return toast(n + '주차는 이미 있어요');
         // 삭제 표시를 지워 두면 기본 주차가 다시 추가되지 않음
         state.weeks.push({ num: n, dateText, note: fv(fd, 'note'), tasks: [] });
+        ui.weeksRange = n <= 6 ? '1-6' : n <= 14 ? '7-14' : n <= 25 ? '15-25' : '26-99';
         state.weeks.sort((a, b) => a.num - b.num);
       }
       save(); closeSheet(); renderActiveTab(); if (config.returnWeek) openWeekCheckSheet(config.returnWeek); toast('주차를 저장했어요'); return;
@@ -2264,6 +2343,10 @@
   function handleAction(action, el) {
     const k = todayKey();
     switch (action) {
+      case 'view':
+        positions.set(el.dataset.key, Number(el.dataset.index));
+        renderActiveTab();
+        break;
       case 'sub-tab': {
         const scope = el.dataset.scope, val = el.dataset.val;
         if (scope === 'today' && ['summary', 'cost', 'routine', 'exercise'].indexOf(val) !== -1) ui.todaySub = val;
@@ -2280,7 +2363,7 @@
         break;
       }
       case 'weeks-range': {
-        ui.weeksRange = ['1-6', '7-14', '15-25'].indexOf(el.dataset.val) !== -1 ? el.dataset.val : '1-6';
+        ui.weeksRange = ['1-6', '7-14', '15-25', '26-99'].indexOf(el.dataset.val) !== -1 ? el.dataset.val : '1-6';
         renderPlan();
         window.scrollTo(0, 0);
         break;
@@ -2655,13 +2738,14 @@
     const dark = state.settings.theme === 'dark';
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
     const icon = $('#themeIcon');
+    $('#themeToggle').setAttribute('aria-label', dark ? '라이트 모드 전환' : '다크 모드 전환');
     if (icon) {
       icon.innerHTML = dark
         ? '<circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M4.2 4.2l1.6 1.6M18.2 18.2l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.2 19.8l1.6-1.6M18.2 5.8l1.6-1.6"/>'
         : '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>';
     }
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', dark ? '#0D1117' : '#F2F4F6');
+    if (meta) meta.setAttribute('content', dark ? '#10121B' : '#F3F5FA');
   }
 
   /* ----------------------------------------------------- service worker */
@@ -2816,7 +2900,7 @@
     if (ub) ub.addEventListener('click', applyUpdate);
 
     const mi = $('#miniInfo');
-    if (mi) mi.addEventListener('click', () => setTab('today'));
+    if (mi) mi.addEventListener('click', () => { ui.todaySub = 'summary'; setTab('today'); });
     const mp = $('#miniPause');
     if (mp) mp.addEventListener('click', () => { toggleTimer(); });
 
