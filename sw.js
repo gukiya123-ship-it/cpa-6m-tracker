@@ -2,14 +2,14 @@
    - 앱 껍데기(HTML/CSS/JS/아이콘)와 Pretendard 폰트만 캐시한다. (공부 기록은 localStorage에만 있음)
    - 새 버전은 대기 상태(waiting)로 두었다가 앱의 "업데이트" 신호(SKIP_WAITING)를 받으면 즉시 교체한다.
    - 버전을 올릴 때: 이 파일의 VERSION + index.html 의 ?v= 쿼리 + plan-data.js appVersion 을 함께 올린다. */
-const VERSION = '2.1.0';
+const VERSION = '2.1.1';
 const CACHE = 'cpa6m-v' + VERSION;
 const SHELL = [
   './',
   './index.html',
-  './styles.css?v=2.1.0',
-  './plan-data.js?v=2.1.0',
-  './app.js?v=2.1.0',
+  './styles.css?v=2.1.1',
+  './plan-data.js?v=2.1.1',
+  './app.js?v=2.1.1',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',

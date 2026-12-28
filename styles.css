@@ -1,5 +1,5 @@
 /* =========================================================================
-   CPA 2차 6개월 공부 점검 — styles.css (v2.1.0)
+   CPA 2차 6개월 공부 점검 — styles.css (v2.1.1)
    고대비 토스 스타일 · 노스크롤(0-scroll) 버튼 UI · Pretendard · 라이트/다크
    ========================================================================= */
 
@@ -634,6 +634,8 @@ html[data-theme="dark"] .btn-manage { background: #F9FAFB; color: #10121B; }
 .routine-title span { font-size: 14px; font-weight: 800; color: var(--primary-ink); font-variant-numeric: tabular-nums; }
 .routine-actions { display: flex; gap: 5px; }
 .btn-chip { height: 36px; padding: 0 10px; border-radius: 10px; background: var(--surface); border: 1.5px solid var(--line); font-size: 13px; font-weight: 800; color: var(--text-2); white-space: nowrap; }
+.btn-sleep { position: relative; color: var(--primary-ink); }
+.btn-sleep::after { content: ''; position: absolute; inset: -4px -2px; border-radius: 12px; }
 .btn-add { height: 36px; padding: 0 11px; border-radius: 10px; background: var(--primary); color: #fff; font-size: 13.5px; font-weight: 800; white-space: nowrap; }
 
 .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 5px; }
@@ -1254,6 +1256,31 @@ html[data-theme="dark"] .diag-list { display: flex; flex-direction: column; }
 .guide-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; line-height: 1.45; font-weight: 600; }
 .guide-note { font-size: 13px; color: var(--text-2); font-weight: 600; line-height: 1.5; background: var(--surface-2); border-radius: 12px; padding: 10px 12px; }
 .guide-note.big { font-size: 15px; font-weight: 800; color: var(--text); }
+
+/* 수면 · 기상 규칙 시트 */
+.sleep-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.sleep-item { background: var(--surface-2); border: 1px solid var(--line); border-radius: 13px; padding: 8px 11px 9px; }
+.sleep-when {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 2px 8px 2px 3px; border-radius: 99px;
+  background: var(--surface); border: 1px solid var(--line);
+  font-size: 13px; font-weight: 800; color: var(--text-2); line-height: 1.2; white-space: nowrap;
+}
+.sleep-when i {
+  font-style: normal; display: grid; place-items: center;
+  width: 18px; height: 18px; border-radius: 50%;
+  background: var(--surface-3); color: var(--text-2);
+  font-size: 11.5px; font-weight: 800; font-variant-numeric: tabular-nums;
+}
+.sleep-item[data-tone="good"] .sleep-when { color: var(--good-ink); }
+.sleep-item[data-tone="good"] .sleep-when i { background: var(--good-soft); color: var(--good-ink); }
+.sleep-item[data-tone="primary"] .sleep-when { color: var(--primary-ink); }
+.sleep-item[data-tone="primary"] .sleep-when i { background: var(--primary-soft); color: var(--primary-ink); }
+.sleep-item[data-tone="warn"] .sleep-when { color: var(--warn-ink); }
+.sleep-item[data-tone="warn"] .sleep-when i { background: var(--warn-soft); color: var(--warn-ink); }
+.sleep-item[data-tone="info"] .sleep-when { color: var(--info); }
+.sleep-item[data-tone="info"] .sleep-when i { background: var(--info-soft); color: var(--info); }
+.sleep-text { margin-top: 5px; font-size: 14.5px; font-weight: 600; line-height: 1.42; color: var(--text); word-break: keep-all; overflow-wrap: anywhere; }
 
 /* 과목별 오늘 시간 시트 */
 .sg-list, .sheet-sg-list { display: flex; flex-direction: column; gap: 14px; margin-top: 4px; }

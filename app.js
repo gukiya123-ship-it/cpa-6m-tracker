@@ -180,6 +180,16 @@
     if (typeof s.timer.accumulatedMs !== 'number') s.timer.accumulatedMs = 0;
     s.meta = Object.assign({ removedIds: [] }, s.meta || {});
     if (!Array.isArray(s.meta.removedIds)) s.meta.removedIds = [];
+    // v2.1.1: 수면 · 기상 최종 규칙에 맞춘 기본 루틴 문구 교체 (아직 손대지 않은 기본값 항목만)
+    if ((s.planRev || 0) < 2) {
+      const oldRoutineText = { r01: '기상 · 물 한 잔 · 씻기', r21: '취침 (07:00 기상, 7.5시간 수면 고정)' };
+      s.routine.forEach((r) => {
+        if (oldRoutineText[r.id] && r.title === oldRoutineText[r.id]) {
+          const def = PD.routine.find((x) => x.id === r.id);
+          if (def) r.title = def.title;
+        }
+      });
+    }
     // plan-data.js revision 이 올라가면 "빠진 기본 항목만 추가" (기존·사용자 수정·삭제 항목은 유지)
     if ((s.planRev || 0) < PD.revision) mergeNewDefaults(s);
     s.planRev = PD.revision;
@@ -925,6 +935,7 @@
         '<div class="routine-head">' +
           '<div class="routine-title"><b>생활 루틴</b><span>' + rDone + '/' + rTotal + '</span></div>' +
           '<div class="routine-actions">' +
+            '<button type="button" class="btn btn-chip btn-sleep" data-action="sleep-rules">수면 규칙</button>' +
             '<button type="button" class="btn btn-chip" data-action="checklist-open">체크 ' + clDone + '/' + state.checklist.length + '</button>' +
             '<button type="button" class="btn btn-add" data-action="routine-add">＋ 추가</button>' +
           '</div>' +
@@ -2153,6 +2164,20 @@
       '<div class="sheet-actions single"><button type="button" class="btn btn-primary" data-action="sheet-cancel">확인</button></div>';
     openSheet({ kind: 'rotInfo', title: '오늘의 선제 타격 기준', html });
   }
+  function sleepRulesBody() {
+    const rules = PD.sleepRules || [];
+    return '<ol class="sleep-list" aria-label="수면 · 기상 최종 규칙">' +
+      rules.map((r, i) => '<li class="sleep-item" data-tone="' + esc(r.tone || 'plain') + '">' +
+        '<span class="sleep-when"><i>' + (i + 1) + '</i>' + esc(r.when) + '</span>' +
+        '<p class="sleep-text">' + esc(r.text) + '</p>' +
+      '</li>').join('') +
+      '</ol>' +
+      '<div class="sheet-actions single"><button type="button" class="btn btn-primary" data-action="sheet-cancel">확인</button></div>';
+  }
+  function openSleepRulesSheet() {
+    openSheet({ kind: 'sleepRules', title: '수면 · 기상 규칙', html: sleepRulesBody() });
+  }
+
   function openChecklistSheet(id, returnList) {
     const item = id ? state.checklist.find((c) => c.id === id) : null;
     const html = sheetForm('<label class="field"><span>체크리스트 항목</span><input name="text" type="text" value="' + esc(item ? item.text : '') + '" placeholder="예: 하끝 인출 (말로/백지)" required maxlength="80"></label>',
@@ -2639,6 +2664,7 @@
         break;
       }
       case 'rot-info': openRotInfoSheet(); break;
+      case 'sleep-rules': openSleepRulesSheet(); break;
       case 'checklist-open': openChecklistListSheet(); break;
       case 'subject-time-sheet': openSubjectTimeSheet(); break;
       case 'timer-select': selectTimerSubject(el.dataset.subject); break;

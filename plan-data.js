@@ -9,8 +9,8 @@
      기존 데이터를 건드리지 않고 빠진 것만 추가된다.
    ========================================================================= */
 window.PLAN_DATA = {
-  revision: 1,
-  appVersion: '2.1.0',
+  revision: 2,
+  appVersion: '2.1.1',
   appName: 'CPA 2차 6개월 공부 점검',
   shortName: 'CPA 6M',
 
@@ -269,7 +269,7 @@ window.PLAN_DATA = {
 
   /* 하루 생활 루틴 타임라인 (총 순공 10h, 수면 7.5h, 안약 08:00/20:00) */
   routine: [
-    { id: 'r01', time: '07:00', kind: 'life',  title: '기상 · 물 한 잔 · 씻기' },
+    { id: 'r01', time: '07:00', kind: 'life',  title: '기상 · 물 한 잔 (알람 고정 · 씻기)' },
     { id: 'r02', time: '07:30', kind: 'life',  title: '아침 식사' },
     { id: 'r03', time: '08:00', kind: 'med',   title: '💧 안약 점안 (녹내장)' },
     { id: 'r04', time: '08:15~10:15', kind: 'adv',   title: '중급회계 (2h 00m · 아침 워밍업)' },
@@ -289,7 +289,18 @@ window.PLAN_DATA = {
     { id: 'r18', time: '21:20~21:40', kind: 'exercise', title: '실내 운동 20분 (월·수·금·일 · 안압 안전: 제자리 유산소+의자스쿼트+스트레칭 / 화·목·토는 5분 스트레칭)' },
     { id: 'r19', time: '21:40~22:30', kind: 'life',  title: '버퍼 (밀린 분량 · 하끝 눈도장)' },
     { id: 'r20', time: '22:30~23:30', kind: 'life',  title: '샤워 · 내일 준비 · 취침 전 화면 줄이기' },
-    { id: 'r21', time: '23:30', kind: 'life',  title: '취침 (07:00 기상, 7.5시간 수면 고정)' }
+    { id: 'r21', time: '23:30', kind: 'life',  title: '취침 (폰 끄고 불 줄이기 · 07:00 기상)' }
+  ],
+
+  /* 수면 · 기상 최종 규칙 (2026-12-29 확정) — 오늘 > 루틴 > 수면 규칙 시트 */
+  sleepRules: [
+    { id: 'sl-wake',  when: '07:00 기상',     tone: 'good',    text: '매일 알람 고정. 7시간 반 잤는데 피곤한 건 수면 관성이니 불 켜고 물 한 잔 마시기' },
+    { id: 'sl-alarm', when: '알람 울리기 전', tone: 'plain',   text: '피곤하면 시계 안 보고 다시 잠. 완전 개운할 때만 시계 보고 7시 다 됐으면 기상' },
+    { id: 'sl-early', when: '22:00 이전',     tone: 'plain',   text: '너무 일찍 자면 새벽에 깰 수 있으니 웬만하면 22시까지 버티기' },
+    { id: 'sl-ok',    when: '22:00 ~ 23:30',  tone: 'primary', text: '졸리면 바로 자도 OK' },
+    { id: 'sl-late',  when: '23:30 이후',     tone: 'warn',    text: '공부·폰 끄고 불 줄여서 웬만하면 자기. 안 졸려도 1시까지 빡센 공부 이어가는 건 비추 (어둡게 쉬거나 가볍게 정리하다 졸릴 때 취침)' },
+    { id: 'sl-exc',   when: '예외',           tone: 'info',    text: '어쩌다 새벽 2~3시 넘어 잔 날만 08:00 기상 (낮잠은 20분 이내)' },
+    { id: 'sl-etc',   when: '기타',           tone: 'plain',   text: '1.5시간 사이클 계산·멜라토닌 매일 복용은 둘 다 불필요' }
   ],
 
   /* 폰 집중 모드 — 허용 앱 · 추천 차단 스케줄 · 안내 경로 */
