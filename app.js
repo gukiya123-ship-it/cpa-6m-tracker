@@ -3357,6 +3357,43 @@
     if (navigator.storage && navigator.storage.persist) { try { navigator.storage.persist().catch(() => {}); } catch (e) {} }
     // 콘솔에서 디버깅·검증할 수 있게 최소 핸들 노출
     window.__cpa6m = { version: APP_VERSION, getState: () => state, getUi: () => ui };
+    // 안드로이드 래퍼(APK) 전용 최소 제어 핸들 — 허용 앱 밖으로 나가면 스톱워치를 정확히 일시정지·재개한다.
+    // 일반 브라우저에서는 아무도 호출하지 않으므로 화면·데이터에 영향이 없다.
+    window.__cpaNativeControl = {
+      version: 1,
+      status: function () {
+        const t = state.timer;
+        return { running: !!t.running, subject: t.subject || 'audit', startedAt: t.startedAt || 0, accumulatedMs: t.accumulatedMs || 0 };
+      },
+      pause: function () {
+        const t = state.timer;
+        if (!t.running) return false;
+        t.accumulatedMs = timerElapsedMs();
+        t.running = false; t.startedAt = null;
+        save(); renderActiveTab(); updateMiniTimer(); updateTitle();
+        return true;
+      },
+      // 앱이 백그라운드에 있어 JS가 늦게 호출된 경우, 지정한 시각까지만 측정한 것으로 맞춘다.
+      pauseAt: function (atMs) {
+        const t = state.timer;
+        if (!t.running) return false;
+        const now = Date.now();
+        const at = Number(atMs) || now;
+        const end = Math.min(now, Math.max(at, t.startedAt || 0));
+        t.accumulatedMs = (t.accumulatedMs || 0) + (t.startedAt ? Math.max(0, end - t.startedAt) : 0);
+        t.running = false; t.startedAt = null;
+        save(); renderActiveTab(); updateMiniTimer(); updateTitle();
+        return true;
+      },
+      resume: function () {
+        const t = state.timer;
+        if (t.running) return false;
+        if (!t.subject) t.subject = 'audit';
+        t.running = true; t.startedAt = Date.now();
+        save(); renderActiveTab(); updateMiniTimer(); updateTitle();
+        return true;
+      }
+    };
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
