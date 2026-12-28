@@ -1,0 +1,118 @@
+name: Build Android APK
+
+# android/ 아래 소스를 바꾸거나 이 워크플로를 고치면 Release APK를 빌드한다.
+#   · 서명 비밀값(CPA6M_KEYSTORE_B64 등)이 저장소에 있으면 → 고정 키로 서명하고 GitHub Release(android-vX.Y.Z)까지 자동 게시
+#   · 비밀값이 없으면 → unsigned release APK를 빌드해 아티팩트로만 올린다 (저장소 밖 고정 키로 따로 서명)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'android/**'
+      - '.github/workflows/build-apk.yml'
+  pull_request:
+    paths:
+      - 'android/**'
+      - '.github/workflows/build-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK packages
+        run: |
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager --install "platforms;android-37.0" "build-tools;36.0.0" > /dev/null
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build release APK
+        env:
+          CPA6M_KEYSTORE_B64: ${{ secrets.CPA6M_KEYSTORE_B64 }}
+          CPA6M_STORE_PASSWORD: ${{ secrets.CPA6M_STORE_PASSWORD }}
+          CPA6M_KEY_ALIAS: ${{ secrets.CPA6M_KEY_ALIAS }}
+          CPA6M_KEY_PASSWORD: ${{ secrets.CPA6M_KEY_PASSWORD }}
+        run: |
+          set -e
+          if [ -n "$CPA6M_KEYSTORE_B64" ]; then
+            printf '%s' "$CPA6M_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.p12"
+            cat > "$RUNNER_TEMP/signing.properties" <<EOF
+          storeFile=$RUNNER_TEMP/release.p12
+          storePassword=$CPA6M_STORE_PASSWORD
+          keyAlias=$CPA6M_KEY_ALIAS
+          keyPassword=$CPA6M_KEY_PASSWORD
+          EOF
+            export CPA6M_SIGNING="$RUNNER_TEMP/signing.properties"
+            echo "Signing key: repository secrets"
+          fi
+          ./gradlew --no-daemon --stacktrace assembleRelease
+          mkdir -p out
+          if [ -f app/build/outputs/apk/release/app-release.apk ]; then
+            cp app/build/outputs/apk/release/app-release.apk out/cpa6m-tracker-android-release.apk
+            echo "SIGNED=yes" >> "$GITHUB_ENV"
+            echo "APK_PATH=out/cpa6m-tracker-android-release.apk" >> "$GITHUB_ENV"
+          else
+            cp app/build/outputs/apk/release/app-release-unsigned.apk out/cpa6m-tracker-android-release-unsigned.apk
+            echo "SIGNED=no" >> "$GITHUB_ENV"
+            echo "APK_PATH=out/cpa6m-tracker-android-release-unsigned.apk" >> "$GITHUB_ENV"
+          fi
+          VC=$(sed -n 's/^[[:space:]]*versionCode = \([0-9]*\).*/\1/p' app/build.gradle.kts | head -1)
+          VN=$(sed -n 's/^[[:space:]]*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts | head -1)
+          echo "VERSION_CODE=$VC" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=$VN" >> "$GITHUB_ENV"
+          ls -l out/
+          sha256sum out/*.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cpa6m-android-apk
+          path: android/out/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release (signed builds only)
+        if: env.SIGNED == 'yes' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          TAG="android-v$VERSION_NAME"
+          NOTES="CPA 6M 트래커 안드로이드 APK v$VERSION_NAME
+
+          versionCode: $VERSION_CODE
+          - 허용 앱이 아닌 앱을 열면 집중 스톱워치 자동 일시정지
+          - 허용 앱·본 앱으로 돌아오면 자동 재개(설정에서 끌 수 있음)
+          - 화면 꺼짐·잠금 중에는 멈추지 않음, 시스템 UI·키보드는 항상 허용
+
+          설치 후: 1) 사용 정보 접근 권한 허용  2) 알림 권한 허용"
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_PATH" --clobber -R "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" "$APK_PATH" -R "$GITHUB_REPOSITORY" \
+              --title "CPA 6M Android v$VERSION_NAME" --notes "$NOTES"
+          fi
