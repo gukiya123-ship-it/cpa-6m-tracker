@@ -420,6 +420,7 @@
     const el = $('#toast');
     if (!el) return;
     el.textContent = msg;
+    el.classList.toggle('above-sheet', !!ui.sheet);
     el.classList.add('show');
     clearTimeout(toast._t);
     toast._t = setTimeout(() => el.classList.remove('show'), 2300);
@@ -439,12 +440,16 @@
   function updateAppbarSub() {
     const k = todayKey();
     const st = stageInfo(k);
-    let extra;
-    if (st.num === 0) extra = '개강 전 · 1단계 ' + stageRangeLabel(1) + ' 시작';
-    else if (st.num === 4) extra = '시험 종료 · 25주 완주';
-    else extra = st.name + ' ' + st.title;
-    const el = $('#appbarSub');
-    if (el) el.textContent = fullDateKR(k) + ' · ' + extra;
+    $('#screenTitle').textContent = TAB_TITLES[ui.tab];
+    const week = currentWeekNum(k);
+    const context = {
+      today: fullDateKR(k),
+      plan: week >= 1 && week <= 25 ? week + '주차 · ' + st.name : (week < 1 ? '시작 전' : '25주 종료'),
+      exam: '기출문제 연습',
+      stats: '이번 주 ' + weekRangeLabel(mondayOf(k)),
+      settings: PD.shortName + ' · v' + APP_VERSION
+    };
+    $('#appbarSub').textContent = context[ui.tab];
     const chip = $('#sampleChip');
     if (chip) chip.hidden = !state.sample;
   }
@@ -468,6 +473,7 @@
     el.style.setProperty('--c', 'var(--s-' + sid + ')');
     const msEl = $('#miniSubject');
     if (msEl) msEl.textContent = subjectById(sid).short + (t.running ? ' 공부 중' : ' · 일시정지');
+    $('#miniInfo').setAttribute('aria-label', msEl.textContent + ' · 스톱워치로 이동');
     const mt = $('#miniTime');
     if (mt) mt.textContent = fmtClock(ms);
     const pb = $('#miniPause');
@@ -492,8 +498,8 @@
   function costStatusLabel(min) {
     const g = costGoalMin(), h = costHalfMin();
     if (min >= g) return g + '분↑ 확보 완료';
-    if (min >= h) return h + '~' + (g - 1) + '분 절반 확보';
-    return '0~' + (h - 1) + '분 미달 주의';
+    if (min >= h) return h + '~' + (g - 1) + '분 60% 확보';
+    return '0~' + (h - 1) + '분 진행 중';
   }
   function costStreak(k) {
     const g = costGoalMin();
@@ -596,7 +602,7 @@
   function routineRow(r, on, tag) {
     const caption = routineCaption(r);
     const full = esc(r.time + ' ' + r.title);
-    return '<div class="routine-big' + (on ? ' on' : '') + (tag ? ' is-now' : '') +
+    return '<div data-id="' + esc(r.id) + '" class="routine-big' + (on ? ' on' : '') + (tag ? ' is-now' : '') +
       '" data-kind="' + esc(r.kind) + '" data-subject="' + esc(r.kind) + '">' +
       '<button class="routine-check" data-action="routine-toggle" data-id="' + esc(r.id) +
         '" role="checkbox" aria-label="' + full + '" aria-checked="' + on + '" title="' + full + '">' +
@@ -617,12 +623,13 @@
     if (list.every((r) => rs[r.id])) return '오늘 루틴 완료 ✓';
     const ni = routineNowInfo();
     let idx, prefix;
-    if (ni.next !== -1) { idx = ni.next; prefix = '다음 '; }
-    else if (ni.cur !== -1) { idx = ni.cur; prefix = '지금 '; }
+    if (ni.cur !== -1) { idx = ni.cur; prefix = '지금 '; }
+    else if (ni.next !== -1) { idx = ni.next; prefix = '다음 '; }
     else { idx = list.length - 1; prefix = ''; }
     const r = list[idx];
     const start = String(r.time || '').split('~')[0];
-    return prefix + start + ' ' + shortRoutineTitle(r.title);
+    const name = shortRoutineTitle(r.title).replace('실내 운동 20분', '실내 운동');
+    return prefix + start + ' ' + name;
   }
 
   /* 루틴 시간대 블록 (오전/오후/저녁·밤) */
@@ -645,6 +652,12 @@
   /* ================================================================ TODAY */
   // Navigation is ephemeral. Keep it out of the saved study record.
   const positions = new Map();
+  let reviewDraft = null;
+  let revealId = null;
+  function emptyCard(title, detail, action, label) {
+    return '<div class="card empty-card"><b>' + title + '</b><p>' + detail +
+      '</p><button type="button" class="btn btn-soft" ' + action + '>' + label + '</button></div>';
+  }
   function switcher(key, labels, initial = 0) {
     const index = Math.min(positions.get(key) ?? initial, labels.length - 1);
     positions.set(key, index);
@@ -663,21 +676,28 @@
     const rows = Array.from(root.querySelectorAll(selector));
     const count = Math.ceil(rows.length / size);
     if (count <= 1) return;
-    const page = Math.min(positions.get(key) || 0, count - 1);
+    // Use the final sorted order, including any active filters, after saving.
+    const index = revealId == null ? -1 : rows.findIndex(row =>
+      [row.dataset.id, row.dataset.book, row.dataset.exam, row.dataset.num].includes(revealId));
+    const page = index < 0 ? Math.min(positions.get(key) || 0, count - 1) : Math.floor(index / size);
     positions.set(key, page);
     rows.forEach((row, i) => row.hidden = Math.floor(i / size) !== page);
     const bar = document.createElement('div');
     bar.className = 'pager';
-    const arrow = (delta, text) => '<button data-action="view" data-key="' + esc(key) +
+    const arrow = (delta, text) => '<button aria-label="' + text + '" data-action="view" data-key="' + esc(key) +
       '" data-index="' + (page + delta) + '"' +
-      (page + delta < 0 || page + delta >= count ? ' disabled' : '') + '>' + text + '</button>';
-    bar.innerHTML = arrow(-1, '‹ 이전') + '<select aria-label="페이지 선택">' +
+      (page + delta < 0 || page + delta >= count ? ' disabled' : '') + '>' + ICON.chevron + '</button>';
+    bar.innerHTML = arrow(-1, '이전 페이지') + '<div class="page-choice"><select aria-label="페이지 선택">' +
       Array.from({length: count}, (_, i) => '<option value="' + i + '"' +
         (page === i ? ' selected' : '') + '>' + (label ? esc(label(rows[i * size])) + ' · ' : '') +
-        (i + 1) + ' / ' + count + '</option>').join('') + '</select>' + arrow(1, '다음 ›');
+        (i + 1) + ' / ' + count + '</option>').join('') + '</select>' + ICON.chevron + '</div>' + arrow(1, '다음 페이지');
     bar.querySelector('select').onchange = e => {
       positions.set(key, Number(e.target.value));
+      const pageRoot = $('#tab-' + ui.tab);
       renderActiveTab();
+      const pager = $$('.pager', pageRoot).find(bar => bar.querySelector('button').dataset.key === key);
+      pager?.querySelector('select').focus({ preventScroll: true });
+      transitionView();
     };
     (anchor || rows[0].parentElement).after(bar);
   }
@@ -716,7 +736,9 @@
     const cgSt = costStatus(costMin);
     const cgPct = cgGoal > 0 ? Math.min(100, Math.round((costMin / cgGoal) * 100)) : 0;
     const cgRemain = Math.max(0, cgGoal - costMin);
-    const cgAlertOn = k >= addDays(p.start, 2) && costMinOf(addDays(k, -1)) < cgHalf && costMinOf(addDays(k, -2)) < cgHalf;
+    const previousDays = [addDays(k, -1), addDays(k, -2)];
+    const cgAlertOn = k >= addDays(p.start, 2) && previousDays.some(day => dayTotal(day) > 0) &&
+      previousDays.every(day => costMinOf(day) < cgHalf);
 
     /* 루틴 */
     const rs = state.routineState[k] || {};
@@ -753,13 +775,13 @@
 
     if (sub === 'summary') {
       /* 1) 히어로 1줄 */
-      const dday = dExam >= 0 ? 'D-' + dExam : 'D+' + (-dExam);
+      const dday = dExam === 0 ? 'D-Day' : dExam > 0 ? 'D-' + dExam : 'D+' + (-dExam);
       const examRange = mdLabel(p.exam) + '~' + mdLabel(p.examEnd || p.exam);
       const applyRange = '접수 ' + mdLabel(p.applyStart) + '~' + mdLabel(p.applyEnd);
       const heroHtml =
         '<div class="hero-toss">' +
           '<div class="hero-dday">' + dday + '</div>' +
-          '<div class="hero-meta">' + examRange + '<br>' + applyRange + '</div>' +
+          '<div class="hero-meta">시험 ' + examRange + '<br>' + applyRange + '</div>' +
           '<div class="hero-pct" aria-label="교재 진도 ' + ov + '%"><b>' + ov + '%</b><span>진도</span></div>' +
         '</div>';
 
@@ -783,7 +805,7 @@
       let goalChip;
       if (!isSun) {
         if (auditSec < auditGoal) {
-          const lvl = auditSec < auditGoal * 0.5 ? 'bad' : 'warn';
+          const lvl = auditSec ? 'warn' : 'info';
           goalChip = '<span class="goal-chip ' + lvl + '">감사 ' + fmtH(auditGoal - auditSec) + ' 남음</span>';
         } else {
           goalChip = '<span class="goal-chip good">✓ 감사 ' + fmtH(auditSec) + '</span>';
@@ -793,10 +815,11 @@
       }
       const goalHtml =
         '<div class="card goal-card">' +
+          '<div class="goal-summary">오늘 목표 <b>' + dayPct + '%</b></div>' +
           '<div class="goal-row">' +
             '<div class="goal-frac' + (dayTot >= dayGoal && dayGoal > 0 ? ' done' : '') + '">' + fmtH(dayTot) + ' <small>/ ' + fmtH(dayGoal) + '</small></div>' +
             goalChip +
-            '<button type="button" class="btn btn-mini-time" data-action="subject-time-sheet">시간 ±</button>' +
+            '<button type="button" class="btn btn-mini-time" data-action="subject-time-sheet">시간 조정</button>' +
           '</div>' +
           '<div class="progress-bar"><span style="width:' + fillPct + '%"></span></div>' +
         '</div>';
@@ -836,9 +859,9 @@
 
     if (sub === 'cost') {
       const cgAlertHtml = cgAlertOn
-        ? '<div class="cg-alert" role="alert"><span class="cg-alert-icon">!</span><span><b>원가 시간이 줄고 있어요!</b> 첫 30분 취약 단원부터</span></div>'
+        ? '<div class="cg-alert" role="alert"><span class="cg-alert-icon">!</span><span><b>이틀 연속 목표의 60% 미만</b> 취약 단원부터 30분</span></div>'
         : '';
-      const cgStText = cgSt === 'full' ? '확보 완료' : (cgSt === 'half' ? '절반 확보' : '미달 주의');
+      const cgStText = !costMin ? '시작 전' : cgSt === 'full' ? '확보 완료' : (cgSt === 'half' ? '60% 확보' : '진행 중');
       const costGuardHtml =
         '<div class="card cg-card" data-status="' + cgSt + '">' +
           '<div class="card-head"><h3>원가 사수 <span class="cg-badge ' + cgSt + '">' + cgStText + '</span></h3>' +
@@ -851,7 +874,7 @@
             '<span class="cg-fill" style="width:' + cgPct + '%"></span>' +
             '<i class="cg-mark half" style="left:' + Math.round((cgHalf / cgGoal) * 100) + '%"></i>' +
           '</div>' +
-          '<div class="cg-scale"><span>0분</span><span>절반 ' + cgHalf + '분</span><span>목표 ' + cgGoal + '분</span></div>' +
+          '<div class="cg-scale"><span>0분</span><span>60% · ' + cgHalf + '분</span><span>목표 ' + cgGoal + '분</span></div>' +
           '<div class="cg-quick">' +
             '<button type="button" class="q-btn plus" data-action="add-time" data-subject="cost" data-sec="900" aria-label="원가 15분 더하기">+15</button>' +
             '<button type="button" class="q-btn plus" data-action="add-time" data-subject="cost" data-sec="1800" aria-label="원가 30분 더하기">+30</button>' +
@@ -914,7 +937,8 @@
           ? '<div class="done-grid">' + doneItems.map(({ r }) =>
               '<button type="button" class="done-tile" data-action="routine-toggle" data-id="' + r.id + '" title="' + esc(r.title) + '">' + ICON.check + '<span>' + esc(routineCaption(r).main) + '<small>' + esc(r.time) + '</small></span></button>'
             ).join('') + '</div>'
-          : '<div class="card empty-card">완료한 루틴이 없어요</div>';
+          : emptyCard('아직 완료한 루틴이 없어요', '완료한 항목은 시간대와 관계없이 여기에 모여요.',
+              'data-action="routine-block" data-val="' + routineAutoBlock() + '"', '지금 시간대 보기');
       } else {
         const rows = allItems.filter((x) => x.b === curBlock);
         listHtml = rows.length
@@ -923,7 +947,7 @@
               const tag = isNow ? (ni.kind === 'now' ? '지금' : (ni.kind === 'next' ? '다음' : '')) : '';
               return routineRow(r, on, tag);
             }).join('') + '</div>'
-          : '<div class="card empty-card">이 시간대 루틴이 없어요.<br>＋ 추가로 만들어 보세요.</div>';
+          : emptyCard('이 시간대에 등록된 루틴이 없어요', '시작 시간에 따라 자동으로 분류돼요.', 'data-action="routine-add"', '루틴 추가');
       }
       body = head + seg + listHtml;
     }
@@ -958,14 +982,14 @@
       } else {
         const dist = Math.max(0, Math.round(num(foc.distractions, 0)));
         const kept = !!foc.kept;
-        const focusAppsHtml = state.focusApps.length ? state.focusApps.map((a) => '<span class="allow-chip">' + esc(a.text) + '</span>').join('') : '<span class="empty-inline">허용 앱이 없어요</span>';
+        const focusAppsHtml = state.focusApps.length ? state.focusApps.slice(0, 4).map((a) => '<span class="allow-chip">' + esc(a.text) + '</span>').join('') : '<span class="empty-inline">허용 앱이 없어요</span>';
         const schedHtml = '<div class="focus-sched">' + PD.focus.schedule.map((b) => '<span class="fs-chip"><span>' + esc(b.label) + '</span><b>' + esc(b.time) + '</b></span>').join('') + '</div>';
         inner =
           '<div class="card focus-card">' +
             '<div class="card-head"><h3>폰 집중 모드</h3><button type="button" class="link-btn sm" data-action="focus-guide">설정 방법</button></div>' +
             '<button type="button" class="focus-toggle' + (focusOn ? ' on' : '') + '" data-action="focus-toggle" role="switch" aria-checked="' + focusOn + '">' +
               '<span class="focus-emoji">' + ICON.phoneOff + '</span>' +
-              '<span class="focus-label"><b>집중 모드 체크</b><small>음악·GPT·이 앱 외 딴짓 금지</small></span>' +
+              '<span class="focus-label"><b>집중 모드 체크</b><small>기기 설정 후 여기에 기록해요</small></span>' +
               '<span class="switch' + (focusOn ? ' on' : '') + '"><i></i></span>' +
             '</button>' +
             '<div class="focus-status">' +
@@ -977,7 +1001,8 @@
               '<button type="button" class="kept-btn' + (kept ? ' on' : '') + '" data-action="focus-kept" aria-pressed="' + kept + '">' + (kept ? '✓ 집중 지킴' : '집중 지킴') + '</button>' +
             '</div>' +
             '<div class="focus-section-head"><span>허용 앱</span><button type="button" class="link-btn sm" data-action="focus-apps-edit">편집</button></div>' +
-            '<div class="allow-chips">' + focusAppsHtml + '</div>' +
+            '<div class="allow-chips">' + focusAppsHtml +
+              (state.focusApps.length > 4 ? '<button class="allow-chip" data-action="focus-apps-edit">외 ' + (state.focusApps.length - 4) + '개</button>' : '') + '</div>' +
             '<div class="focus-section-head"><span>차단 시간표</span></div>' +
             schedHtml +
           '</div>';
@@ -997,11 +1022,10 @@
   }
 
   function weakRowHtml(u, compact) {
-    const s = subjectById(u.subject);
     return '<div class="weak-row" data-id="' + u.id + '" data-status="' + u.status + '" data-subject="' + u.subject + '">' +
       '<button type="button" class="weak-status ' + u.status + '" data-action="weak-cycle" data-id="' + u.id + '" aria-label="' + esc(u.title) + ' 상태 전환 (' + WEAK_LABEL[u.status] + ' → ' + WEAK_LABEL[weakNext(u.status)] + ')" title="눌러서 상태 전환">' + WEAK_LABEL[u.status] + '</button>' +
       '<div class="weak-main">' +
-        '<div class="weak-title"><span class="task-subj" data-subject="' + u.subject + '">' + s.short + '</span><span>' + esc(u.title) + '</span>' + (u.tag ? '<span class="mini-badge mgmt">' + esc(u.tag) + '</span>' : '') + '</div>' +
+        '<div class="weak-title"><span>' + esc(u.title) + '</span>' + (u.tag ? '<span class="mini-badge mgmt">' + esc(u.tag) + '</span>' : '') + '</div>' +
         (u.memo ? '<div class="weak-memo">' + esc(u.memo) + '</div>' : '') +
         (compact ? '' : '<div class="weak-meta">최근 복습 ' + (u.lastReview ? mdLabel(u.lastReview) + ' (' + WD_KR[weekdayIdx(u.lastReview)] + ')' : '기록 없음') + '</div>') +
       '</div>' +
@@ -1031,13 +1055,14 @@
     let body = '';
 
     if (sub === 'books') {
-      /* summary */
+      const books = state.books.filter(bookIncluded);
+      const finished = books.filter(book => bookPct(book) >= 100).length;
       const summaryHtml =
         '<div class="card ps-card">' +
           '<div class="ps-top">' +
             '<div class="ps-left"><div class="ps-label">전체 교재 진도</div><div class="ps-big">' + ov + '<span>%</span></div>' +
               '<div class="ps-sub">' + (st.num >= 1 && st.num <= 3 ? st.name + ' ' + Math.round(st.frac * 100) + '% 지점 · 목표 대비 진단은 통계 탭' : (st.num === 0 ? '개강 전 · 1단계 ' + stageRangeLabel(1) : '25주 완료')) + '</div></div>' +
-            '<div class="ps-ring" style="color:var(--primary)">' + ringSvg(ov, 92, 10) + '<span class="ps-ring-txt">' + ov + '%</span></div>' +
+            '<div class="ps-ring" style="color:var(--primary)">' + ringSvg(ov, 92, 10) + '<span class="ps-ring-txt"><span>' + finished + '/' + books.length + '</span><small>완료</small></span></div>' +
           '</div>' +
           '<div class="ps-subjects">' +
             PD.subjects.map((s) => {
@@ -1135,7 +1160,7 @@
       });
       body =
         '<div class="sec-head"><h2>취약 단원 집중 관리</h2><span class="sec-sub">위험 ' + wStats.danger.length + ' · 주의 ' + wStats.caution.length + ' · 정복 ' + wStats.done.length + '</span></div>' +
-        '<div class="weak-tip">단원 옆 버튼을 누를 때마다 <b>위험 → 주의 → 정복</b> · 최근 복습일이 오늘로 기록돼요.</div>' +
+        '<div class="weak-tip"><b>위험 → 주의 → 정복</b> 순으로 상태를 바꾸면<br>오늘 날짜로 복습이 기록돼요.</div>' +
         switcher('weak', PD.subjects.map(s => s.short + ' ' + state.weakUnits.filter(u => u.subject === s.id).length),
           Math.max(0, PD.subjects.findIndex(s => state.weakUnits.some(u => u.subject === s.id)))) +
         weakCards[positions.get('weak')];
@@ -1145,7 +1170,9 @@
       const ranges = [['1-6', '1~6주'], ['7-14', '7~14주'], ['15-25', '15~25주']];
       if (state.weeks.some(w => w.num > 25)) ranges.push(['26-99', '추가']);
       let rng = ranges.some(r => r[0] === ui.weeksRange) ? ui.weeksRange : null;
-      if (!rng) rng = (cw >= 1 && cw <= 6) ? '1-6' : (cw >= 7 && cw <= 14 ? '7-14' : '15-25');
+      if (!rng) rng = (cw <= 6) ? '1-6' : (cw >= 7 && cw <= 14 ? '7-14' : '15-25');
+      if (!ui.weeksRange && !positions.has('week-' + rng)) revealId = String(cw);
+      ui.weeksRange = rng;
       const ab = rng.split('-').map(Number);
       const rangeSeg =
         '<div class="seg seg3 week-range" role="tablist" aria-label="주차 범위">' +
@@ -1171,20 +1198,23 @@
           '<span class="wt-date">' + esc(w.dateText || '') + '</span>' +
           '<span class="wt-bar"><span style="width:' + (all ? Math.round((done / all) * 100) : 0) + '%"></span></span>' +
         '</button>';
-      }).join('') : '<div class="card empty">이 범위에 주차가 없어요. "＋ 주차"로 추가하세요.</div>';
+      }).join('') : emptyCard('등록된 주차가 없어요', '목표와 할 일을 추가해 보세요.', 'data-action="week-add"', '주차 추가');
       body = rangeSeg + sumHtml + '<div class="week-grid">' + tiles + '</div>';
     }
 
     const root = $('#tab-plan');
     root.innerHTML = subnav + body;
-    const hasProblems = root.querySelector('.nine-grid');
-    paginate(root, '.book-card', 'book-' + positions.get('books'), hasProblems ? 1 : 2,
+    const largeBook = root.querySelector('.nine-grid') || $$('.book-card', root).some(row => row.offsetHeight > 205);
+    paginate(root, '.book-card', 'book-' + positions.get('books'), largeBook ? 1 : 2,
       row => row.querySelector('.book-title').textContent.slice(0, 9));
     for (const book of root.querySelectorAll('.book-card:not([hidden])')) {
       paginate(book, '.nine-btn', 'problems-' + book.dataset.book, 9);
     }
-    paginate(root, '.weak-list > *', 'unit-' + positions.get('weak'), 4);
-    paginate(root, '.week-tile', 'week-' + ui.weeksRange, 8);
+    // A two-line title and memo can make a row twice as tall as an ordinary one.
+    const unitRows = $$('.weak-row', root);
+    const tallUnit = unitRows.some(row => row.offsetHeight > 106);
+    paginate(root, '.weak-row', 'unit-' + positions.get('weak'), tallUnit ? 2 : 3);
+    paginate(root, '.week-tile', 'week-' + ui.weeksRange, 8, row => row.dataset.num + '주차부터');
   }
 
   /* ================================================================= EXAM */
@@ -1201,34 +1231,40 @@
     const dPct = tot ? Math.round((totD / tot) * 100) : 0;
     const xPct = tot ? Math.max(0, 100 - oPct - dPct) : 0;
 
+    const scope = sf === 'all' ? '전 과목' : subjectById(sf).name;
+    const standards = [
+      ['O', '바로 버림', '10초 안에 풀이가 떠오르고 실수 없이 맞힌 문제예요.', totO],
+      ['D', '2회독', '맞혔지만 풀이를 헤맸거나 시간이 오래 걸린 문제예요.', totD],
+      ['X', '끝까지', '틀렸거나 풀이 방향을 못 잡았거나 함정에 걸린 문제예요.', totX]
+    ];
     const infoHtml =
-      '<details open class="card info-card"><summary>O / △ / X 기준 보기</summary>' +
-        '<div class="info-list">' +
-          '<div><span class="mark-chip o">O</span><span><b>바로 버림</b> — 보자마자 10초 안에 풀이 틀 떠오르고 실수 없이 맞힘</span></div>' +
-          '<div><span class="mark-chip d">△</span><span><b>2회독</b> — 맞혔는데 헤맸거나 시간이 오래 걸림</span></div>' +
-          '<div><span class="mark-chip x">X</span><span><b>끝까지</b> — 틀림·방향 못 잡음·함정에 걸림</span></div>' +
-          '<div class="info-note">개정 전 옛 기준·지나친 지엽 소문항은 패스. 회차를 풀며 문제마다 버튼을 눌러 기록하세요.</div>' +
-        '</div></details>';
+      '<div class="sec-head"><h2>문제별 채점 기준</h2><span class="sec-sub">' + scope + ' · ' + tot + '문제</span></div>' +
+      standards.map(([grade, label, description, count]) =>
+        '<div class="card standard"><span class="mark-chip ' + grade.toLowerCase() + '">' + MARK_LABEL[grade] + '</span>' +
+          '<div><h3>' + label + '<small>' + count + '문제</small></h3><p>' + description + '</p></div></div>'
+      ).join('') +
+      '<p class="criteria-note">개정 전 기준을 적용한 문제와 지나치게 지엽적인 소문항은 건너뛰세요.</p>' +
+      '<button class="btn btn-primary" data-action="view" data-key="examMode" data-index="0">문제 기록으로 돌아가기</button>';
 
     const subjChips = ['all'].concat(PD.subjects.map((s) => s.id)).map((id) => {
       const label = id === 'all' ? '전체' : subjectById(id).short;
-      return '<button type="button" class="seg-btn' + (sf === id ? ' active' : '') + '" data-action="exam-filter-subject" data-val="' + id + '"' + (id !== 'all' ? ' style="--c:var(--s-' + id + ');--cs:var(--s-' + id + '-soft)"' : '') + '>' + label + '</button>';
+      return '<button type="button" class="seg-btn' + (sf === id ? ' active' : '') + '" data-action="exam-filter-subject" aria-pressed="' + (sf === id) + '" data-val="' + id + '"' + (id !== 'all' ? ' style="--c:var(--s-' + id + ');--cs:var(--s-' + id + '-soft)"' : '') + '>' + label + '</button>';
     }).join('');
 
     const gradeChips = [['all', '전체'], ['O', 'O'], ['D', '△'], ['X', 'X']].map((g) => {
-      return '<button type="button" class="seg-btn grade' + (gf === g[0] ? ' active' : '') + '" data-action="exam-filter-grade" data-val="' + g[0] + '"' + (g[0] !== 'all' ? ' data-mark="' + g[0] + '"' : '') + '>' + g[1] + '</button>';
+      return '<button type="button" class="seg-btn grade' + (gf === g[0] ? ' active' : '') + '" data-action="exam-filter-grade" aria-pressed="' + (gf === g[0]) + '" data-val="' + g[0] + '"' + (g[0] !== 'all' ? ' data-mark="' + g[0] + '"' : '') + '>' + g[1] + '</button>';
     }).join('');
 
     const filterHtml =
-      '<div class="filter-row"><div class="seg seg5">' + subjChips + '</div></div>' +
-      '<div class="filter-row"><div class="seg seg4">' + gradeChips + '</div></div>';
+      '<div class="filter-row"><span>과목</span><div class="seg seg5" role="group" aria-label="과목">' + subjChips + '</div></div>' +
+      '<div class="filter-row"><span>표시</span><div class="seg seg4" role="group" aria-label="문제 표시">' + gradeChips + '</div></div>';
 
     const summaryHtml =
       '<div class="card exam-summary">' +
         '<div class="es-top"><div><div class="es-label">' + (sf === 'all' ? '전 과목' : subjectById(sf).name) + ' 표시 현황</div><div class="es-big">' + tot + '<span>문제</span></div></div>' +
           '<div class="es-pills"><span class="pill o">O ' + totO + '</span><span class="pill d">△ ' + totD + '</span><span class="pill x">X ' + totX + '</span></div></div>' +
         '<div class="ratio-bar big"><span class="r-o" style="width:' + oPct + '%"></span><span class="r-d" style="width:' + dPct + '%"></span><span class="r-x" style="width:' + xPct + '%"></span></div>' +
-        '<div class="es-desc">' + (tot ? '복습 대상(△+X) <b>' + (totD + totX) + '문제</b> · O 비율 ' + oPct + '%' : '아직 표시한 문제가 없어요. 회차를 풀며 O·△·X를 눌러 기록하세요.') + '</div>' +
+        '<div class="es-desc">' + (tot ? '복습 대상(△+X) <b>' + (totD + totX) + '문제</b> · O 비율 ' + oPct + '%' : '문제를 풀 때마다 아래 O·△·X를 눌러 기록하세요.') + '</div>' +
       '</div>';
 
     const sections = subjects.map((s) => {
@@ -1248,9 +1284,9 @@
             '</div></div>' +
           (ex.memo ? '<div class="exam-memo">' + esc(ex.memo) + '</div>' : '') +
           '<div class="exam-marks" role="group" aria-label="' + ex.year + '학년도 ' + esc(ex.round) + ' 문제 표시">' +
-            '<button type="button" class="mark o' + (gf === 'O' ? ' focus' : '') + '" data-action="exam-mark" data-id="' + ex.id + '" data-mark="O" aria-label="O 바로 버림 추가"><span class="mk">O</span><b>' + c.O + '</b></button>' +
-            '<button type="button" class="mark d' + (gf === 'D' ? ' focus' : '') + '" data-action="exam-mark" data-id="' + ex.id + '" data-mark="D" aria-label="△ 2회독 추가"><span class="mk">△</span><b>' + c.D + '</b></button>' +
-            '<button type="button" class="mark x' + (gf === 'X' ? ' focus' : '') + '" data-action="exam-mark" data-id="' + ex.id + '" data-mark="X" aria-label="X 끝까지 추가"><span class="mk">X</span><b>' + c.X + '</b></button>' +
+            '<button type="button" class="mark o' + (gf === 'O' ? ' focus' : '') + '" data-action="exam-mark" data-id="' + ex.id + '" data-mark="O" aria-label="O 바로 버림 추가"><span class="mk">O</span><b>' + c.O + '</b><small>바로 버림</small></button>' +
+            '<button type="button" class="mark d' + (gf === 'D' ? ' focus' : '') + '" data-action="exam-mark" data-id="' + ex.id + '" data-mark="D" aria-label="△ 2회독 추가"><span class="mk">△</span><b>' + c.D + '</b><small>2회독</small></button>' +
+            '<button type="button" class="mark x' + (gf === 'X' ? ' focus' : '') + '" data-action="exam-mark" data-id="' + ex.id + '" data-mark="X" aria-label="X 끝까지 추가"><span class="mk">X</span><b>' + c.X + '</b><small>끝까지</small></button>' +
           '</div>' +
           '<div class="ratio-bar"><span class="r-o" style="width:' + op + '%"></span><span class="r-d" style="width:' + dp + '%"></span><span class="r-x" style="width:' + xp + '%"></span></div>' +
           '<div class="exam-foot"><span>표시 ' + n + (ex.total > 0 ? ' / ' + ex.total : '') + '문제</span><span class="exam-hint">' + (last ? '마지막 표시 ' + MARK_LABEL[last] : 'O·△·X를 눌러 추가') + '</span></div>' +
@@ -1258,7 +1294,7 @@
       }).join('');
 
       return '<div class="exam-section" data-subject="' + s.id + '">' +
-        '<div class="exam-subject-head"><span class="dot big"></span><b>' + s.name + '</b><span class="es-count">' + s.short + ' ' + list.length + '회차</span>' +
+        '<div class="exam-subject-head"><span class="dot big"></span><b>' + s.name + '</b><span class="es-count">' + filtered.length + '회차</span>' +
           '<button type="button" class="link-btn" data-action="exam-add" data-subject="' + s.id + '">＋ 회차 추가</button></div>' +
         '<div class="exam-list">' + (cards || '<div class="card empty">' + (gf !== 'all' ? MARK_LABEL[gf] + ' 표시가 있는 회차가 없어요.' : '회차가 없어요. "＋ 회차 추가"로 만들어 보세요.') + '</div>') + '</div>' +
       '</div>';
@@ -1276,6 +1312,13 @@
         ' ' + row.querySelector('.exam-round').textContent;
     }, root.lastElementChild);
     const active = root.querySelector('.exam-card:not([hidden])');
+    if (!active && gf !== 'all') {
+      $$('.exam-section', root).forEach(section => section.remove());
+      root.insertAdjacentHTML('beforeend', emptyCard(MARK_LABEL[gf] + ' 표시가 있는 회차가 없어요',
+        scope + '에서 다른 표시를 선택하거나 전체 회차를 확인하세요.',
+        'data-action="exam-filter-grade" data-val="all"', '전체 회차 보기'));
+      return;
+    }
     const current = active ? active.closest('.exam-section') : root.querySelector('.exam-section');
     for (const section of root.querySelectorAll('.exam-section')) {
       section.hidden = section !== current;
@@ -1519,7 +1562,9 @@
       });
     }
     // 2-2) 원가 사수
-    if (k < period().start && wkCostMin === 0) {
+    if (wk.total === 0 && k >= period().start) {
+      diag.push({ level: 'info', title: '원가 사수', value: '기록 없음', desc: '하루 ' + cgGoal + '분씩 주 ' + cgWeekDays + '일이 목표예요.' });
+    } else if (k < period().start && wkCostMin === 0) {
       diag.push({ level: 'info', title: '원가 사수 (주 ' + (cgTargetMin / 60) + 'h)', value: '개강 전', desc: '주 ' + cgWeekDays + '일 × ' + fmtMinH(cgGoal) + ' = ' + (cgTargetMin / 60) + 'h — 개강하면 매일 원가 사수 게이지로 체크해요.' });
     } else {
       let lvl;
@@ -1528,7 +1573,7 @@
       else lvl = 'bad';
       diag.push({
         level: lvl, title: '원가 사수 (주 ' + (cgTargetMin / 60) + 'h)', value: cgWeekPct + '%',
-        desc: '이번 주 원가 ' + fmtMinH(wkCostMin) + ' / ' + fmtMinH(cgTargetMin) + ' · 연속 사수 ' + cgStreak.cur + '일(최고 ' + cgStreak.best + '일) · 오늘 ' + cgTodayMin + '분 (' + (cgTodayMin >= cgGoal ? '확보 완료' : (cgTodayMin >= cgHalf ? '절반 확보' : '미달 주의')) + ')'
+        desc: '이번 주 원가 ' + fmtMinH(wkCostMin) + ' / ' + fmtMinH(cgTargetMin) + ' · 연속 사수 ' + cgStreak.cur + '일(최고 ' + cgStreak.best + '일) · 오늘 ' + cgTodayMin + '분 (' + (cgTodayMin >= cgGoal ? '확보 완료' : (cgTodayMin >= cgHalf ? '60% 확보' : '진행 중')) + ')'
       });
     }
 
@@ -1582,7 +1627,7 @@
 
     // 6) 집중 지킴
     if (activeDays7 === 0 && focusRecordDays === 0) {
-      diag.push({ level: 'info', title: '집중 지킴 (집중 모드 · 딴짓 금지)', value: '기록 없음', desc: '타이머를 켜고 공부하면 집중 모드·루틴 기록이 여기에 집계돼요.' });
+      diag.push({ level: 'info', title: '집중 지킴 (집중 모드 · 딴짓 금지)', value: '기록 없음', desc: '오늘 탭에서 집중 지킴과 루틴을 체크해 보세요.' });
     } else {
       const denom = Math.max(focusRecordDays, keptDays7);
       const ratio = denom ? keptDays7 / denom : 0;
@@ -1592,14 +1637,20 @@
       else lvl = 'bad';
       diag.push({
         level: lvl, title: '집중 지킴 (집중 모드 · 딴짓 금지)', value: keptDays7 + '/' + denom + '일',
-        desc: '최근 7일 딴짓 ' + dist7 + '회 · 루틴 달성률 ' + routineAvg + '% · ' + (lvl === 'good' ? '집중 잘 유지 중' : (lvl === 'warn' ? '딴짓이 늘었어요 — 집중 모드 예약을 확인하세요' : '집중이 무너졌어요 — 폰을 다른 방에 두고 시작해 보세요'))
+        desc: '최근 7일 딴짓 ' + dist7 + '회 · 루틴 달성률 ' + routineAvg + '% · ' + (lvl === 'good' ? '집중 잘 유지 중' : (lvl === 'warn' ? '집중 모드 예약을 확인해 보세요' : '폰을 다른 방에 두고 시작해 보세요'))
       });
     }
 
     const nBad = diag.filter((d) => d.level === 'bad').length;
     const nWarn = diag.filter((d) => d.level === 'warn').length;
     const nGood = diag.filter((d) => d.level === 'good').length;
-    const verdict = nBad > 0 ? { cls: 'bad', text: '점검 필요', sub: '빨강 ' + nBad + ' · 노랑 ' + nWarn + ' · 초록 ' + nGood } : (nWarn > 0 ? { cls: 'warn', text: '주의 구간', sub: '노랑 ' + nWarn + ' · 초록 ' + nGood } : { cls: 'good', text: '순항 중', sub: '초록 ' + nGood + ' · 노랑 0' });
+    const verdict = !last7.total && !focusRecordDays
+      ? { cls: 'info', text: '기록을 시작해 보세요', sub: '공부 시간과 집중 기록을 바탕으로 진단해요.' }
+      : {
+          cls: nBad ? 'bad' : nWarn ? 'warn' : 'good',
+          text: nBad ? '점검 필요' : nWarn ? '주의 구간' : '순항 중',
+          sub: '점검 ' + nBad + ' · 주의 ' + nWarn + ' · 양호 ' + nGood
+        };
 
 
     const focusStatHtml =
@@ -1678,15 +1729,16 @@
 
     const chartHtml =
       '<div class="card chart-card">' +
-        '<div class="card-head"><h3>최근 공부 시간</h3><div class="seg seg2 mini"><button type="button" class="seg-btn' + (ui.chartMode === '7d' ? ' active' : '') + '" data-action="chart-mode" data-mode="7d">7일</button><button type="button" class="seg-btn' + (ui.chartMode === '4w' ? ' active' : '') + '" data-action="chart-mode" data-mode="4w">4주</button></div></div>' +
-        '<div class="chart-wrap">' + stackedBarsSvg(chartItems, ui.chartMode === '4w' ? '최근 4주 주간 공부 시간 막대 차트' : '최근 7일 일별 공부 시간 막대 차트') + '</div>' +
+        '<div class="card-head"><h3>최근 공부 시간</h3><div class="seg seg2 mini"><button type="button" class="seg-btn' + (ui.chartMode === '7d' ? ' active' : '') + '" data-action="chart-mode" aria-pressed="' + (ui.chartMode === '7d') + '" data-mode="7d">7일</button><button type="button" class="seg-btn' + (ui.chartMode === '4w' ? ' active' : '') + '" data-action="chart-mode" aria-pressed="' + (ui.chartMode === '4w') + '" data-mode="4w">4주</button></div></div>' +
+        '<div class="chart-wrap">' + (chartTotal ? stackedBarsSvg(chartItems, ui.chartMode === '4w' ? '최근 4주 주간 공부 시간 막대 차트' : '최근 7일 일별 공부 시간 막대 차트') :
+          '<div class="chart-empty"><b>이 기간에 기록한 시간이 없어요</b>오늘 탭에서 공부 시간을 기록하면 과목별로 차트가 채워져요.</div>') + '</div>' +
         '<div class="chart-legend">' + PD.subjects.map((s) => '<span><i class="lg solid" style="background:var(--s-' + s.id + ')"></i>' + s.short + '</span>').join('') + '</div>' +
         '<div class="chart-foot">' + (ui.chartMode === '4w' ? '4주 합계 ' + fmtH(chartTotal) + ' · 주 평균 ' + fmtH(chartTotal / 4) : '7일 합계 ' + fmtH(chartTotal) + ' · 일 평균 ' + fmtH(chartTotal / 7)) + '</div>' +
       '</div>' + subjectTotals(chartItems, ui.chartMode === '4w' ? '최근 4주' : '최근 7일');
 
     const diagHtml =
       '<div class="card diag-card">' +
-        '<div class="card-head"><h3>총체 점검 리포트</h3><span class="hint">실제 기록 기반 자동 진단</span></div>' +
+        '<div class="card-head"><h3>학습 진단</h3><span class="hint">실제 기록 기반 자동 진단</span></div>' +
         '<div class="verdict ' + verdict.cls + '"><span class="lamp ' + verdict.cls + '"></span><div><b>' + verdict.text + '</b><span>' + verdict.sub + '</span></div></div>' +
         '<div class="diag-list">' +
           diag.map((d) => '<div class="diag-item ' + d.level + '"><span class="lamp ' + d.level + '"></span><div class="diag-body"><div class="diag-title"><span>' + esc(d.title) + '</span><b>' + esc(d.value) + '</b></div><div class="diag-desc">' + esc(d.desc) + '</div></div></div>').join('') +
@@ -1694,10 +1746,11 @@
       '</div>';
 
     /* reviews */
-    const curReview = reviewOf(wStart) || { good: '', miss: '', fix: '' };
+    const draft = reviewDraft?.weekKey === wStart ? reviewDraft : null;
+    const curReview = draft || reviewOf(wStart) || { good: '', miss: '', fix: '' };
     const reviewFormHtml =
       '<div class="card review-form">' +
-        '<div class="card-head"><h3>이번 주 셀프 리뷰</h3><span class="hint">' + weekRangeLabel(wStart) + '</span></div>' +
+        '<div class="card-head"><h3>이번 주 셀프 리뷰</h3><span class="hint">' + (draft ? '작성 중' : weekRangeLabel(wStart)) + '</span></div>' +
         '<label class="field"><span>잘한 점</span><textarea id="rvGood" rows="2" maxlength="400" placeholder="예: 감사 시간 6일 내내 지킴">' + esc(curReview.good) + '</textarea></label>' +
         '<label class="field"><span>밀린 이유</span><textarea id="rvMiss" rows="2" maxlength="400" placeholder="예: 수요일 늦잠으로 3h 밀림">' + esc(curReview.miss) + '</textarea></label>' +
         '<label class="field"><span>다음 주 수정 1줄</span><textarea id="rvFix" rows="2" maxlength="200" placeholder="예: 아침 8시 전 감사 하끝 먼저 시작">' + esc(curReview.fix) + '</textarea></label>' +
@@ -1715,7 +1768,8 @@
         (r.miss ? '<div class="ri-line"><span>밀린 이유</span><p>' + esc(r.miss) + '</p></div>' : '') +
         (r.fix ? '<div class="ri-line fix"><span>다음 주 수정</span><p>' + esc(r.fix) + '</p></div>' : '') +
       '</div>';
-    }).join('') : '<div class="empty card"><b>아직 저장한 리뷰가 없어요</b>리뷰 탭에 이번 주를 한 줄로 남겨 보세요.</div>';
+    }).join('') : emptyCard('아직 저장한 리뷰가 없어요', '잘한 점이나 다음 주 바꾸고 싶은 습관을 한 줄로 남겨 보세요.',
+      'data-action="view" data-key="charts" data-index="2"', '이번 주 리뷰 쓰기');
 
     const reviewsHtml =
       '<div class="sec-head sub"><h2>리뷰 히스토리</h2><span class="sec-sub">' + history.length + '주 기록</span></div>' +
@@ -1734,6 +1788,27 @@
   }
 
   /* ============================================================= SETTINGS */
+  function allocationCard() {
+    const sumEarly = PD.subjects.reduce((a, s) => a + num(state.settings.subjectGoals[s.id].early), 0);
+    const sumLate = PD.subjects.reduce((a, s) => a + num(state.settings.subjectGoals[s.id].late), 0);
+
+    function allocation(label, phase, sum) {
+      const bar = PD.subjects.map(s => {
+        const share = sum ? num(state.settings.subjectGoals[s.id][phase]) / sum * 100 : 0;
+        return '<i data-subject="' + s.id + '" style="width:' + share + '%"></i>';
+      }).join('');
+      return '<div class="allocation"><span>' + label + '</span><b>' + Number(sum.toFixed(2)) + 'h</b>' +
+        '<div class="allocation-bar" aria-hidden="true">' + bar + '</div></div>';
+    }
+
+    return (
+      '<div class="card allocation-card">' +
+        '<h3>단계별 하루 배분</h3>' +
+        allocation('1~2단계', 'early', sumEarly) + allocation('3단계', 'late', sumLate) +
+        '<p>회계감사는 하루 3.5시간 이상을 유지하세요.</p>' +
+      '</div>');
+  }
+
   function renderSettings() {
     const k = todayKey();
     const p = period();
@@ -1768,33 +1843,17 @@
     const sgRows = PD.subjects.map((s) => {
       const sg = state.settings.subjectGoals[s.id] || { early: 0, late: 0 };
       return '<div class="gt-row" data-subject="' + s.id + '"><span class="gt-name"><span class="dot"></span>' + s.name + '</span>' +
-        '<label class="gt-input"><input type="number" inputmode="decimal" step="0.5" min="0" max="12" data-goal-subject="' + s.id + '" data-goal-kind="early" value="' + num(sg.early) + '" aria-label="' + s.name + ' 1~4월 목표 시간"><span>h</span></label>' +
-        '<label class="gt-input"><input type="number" inputmode="decimal" step="0.5" min="0" max="12" data-goal-subject="' + s.id + '" data-goal-kind="late" value="' + num(sg.late) + '" aria-label="' + s.name + ' 5~6월 목표 시간"><span>h</span></label></div>';
+        '<label class="gt-input"><input type="number" inputmode="decimal" step="0.5" min="0" max="14" data-goal-subject="' + s.id + '" data-goal-kind="early" value="' + num(sg.early) + '" aria-label="' + s.name + ' 1~4월 목표 시간"><span>h</span></label>' +
+        '<label class="gt-input"><input type="number" inputmode="decimal" step="0.5" min="0" max="14" data-goal-subject="' + s.id + '" data-goal-kind="late" value="' + num(sg.late) + '" aria-label="' + s.name + ' 5~6월 목표 시간"><span>h</span></label></div>';
     }).join('');
-    const sumEarly = PD.subjects.reduce((a, s) => a + num(state.settings.subjectGoals[s.id].early), 0);
-    const sumLate = PD.subjects.reduce((a, s) => a + num(state.settings.subjectGoals[s.id].late), 0);
-
-    function allocation(label, phase, sum) {
-      const bar = PD.subjects.map(s => {
-        const share = sum ? num(state.settings.subjectGoals[s.id][phase]) / sum * 100 : 0;
-        return '<i data-subject="' + s.id + '" style="width:' + share + '%"></i>';
-      }).join('');
-      return '<div class="allocation"><span>' + label + '</span><b>' + Number(sum.toFixed(2)) + 'h</b>' +
-        '<div class="allocation-bar" aria-hidden="true">' + bar + '</div></div>';
-    }
-
     const goalCard =
       '<div class="card">' +
-        '<div class="card-head"><h3>과목별 일일 목표 시간</h3><span class="hint">시간 단위</span></div>' +
+        '<div class="card-head"><h3>과목별 일일 목표 시간</h3><span class="hint">변경 시 자동 저장</span></div>' +
         '<div class="goal-table">' +
           '<div class="gt-head"><span>과목</span><span>1~4월</span><span>5~6월</span></div>' + sgRows +
         '</div>' +
       '</div>' +
-      '<div class="card allocation-card">' +
-        '<h3>단계별 하루 배분</h3>' +
-        allocation('1~2단계', 'early', sumEarly) + allocation('3단계', 'late', sumLate) +
-        '<p>회계감사는 하루 3.5시간 이상을 유지하세요.</p>' +
-      '</div>';
+      allocationCard();
 
     const pRows = state.principles.length ? state.principles.map((pr, i) => {
       const on = !!ps[pr.id];
@@ -1857,7 +1916,7 @@
       '<div class="card update-card">' +
         '<h3>앱 업데이트</h3>' +
         '<p>앱을 열면 새 버전을 확인하고 자동으로 업데이트해요. 편집 중에는 저장한 뒤 배너를 눌러 주세요.</p>' +
-        '<div class="info-row"><span>마지막 확인</span><b id="updateStatus" role="status">—</b></div>' +
+        '<div class="info-row"><span>마지막 확인</span><b id="updateStatus" role="status">' + esc(lastUpdateStatus) + '</b></div>' +
         '<button type="button" class="btn btn-primary full" data-action="update-check">' + ICON.refresh + '업데이트 확인</button>' +
       '</div>' +
       '<div class="card install-card">' +
@@ -1879,6 +1938,7 @@
     if (!state) return;
     const fn = { today: renderToday, plan: renderPlan, exam: renderExam, stats: renderStats, settings: renderSettings }[ui.tab] || renderToday;
     fn();
+    revealId = null;
     updateAppbarSub();
   }
 
@@ -1887,7 +1947,11 @@
     ui.tab = tab;
     if (push !== false) { try { history.replaceState(null, '', '#' + tab); } catch (e) { location.hash = tab; } }
     TABS.forEach((t) => { const el = document.getElementById('tab-' + t); if (el) el.hidden = t !== tab; });
-    $$('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.nav === tab));
+    $$('.nav-btn').forEach(b => {
+      b.classList.toggle('active', b.dataset.nav === tab);
+      if (b.dataset.nav === tab) b.setAttribute('aria-current', 'page');
+      else b.removeAttribute('aria-current');
+    });
     renderActiveTab();
     updateMiniTimer();
     window.scrollTo(0, 0);
@@ -1902,19 +1966,72 @@
         '<button type="submit" class="btn btn-primary">' + (opts.submit || '저장') + '</button>' +
       '</div></form>';
   }
+  // Keep background controls out of the focus order until the sheet closes.
+  let sheetOpener;
+  function sizeSheet() {
+    const viewport = window.visualViewport;
+    if (!ui.sheet || !viewport) return;
+    const layer = $('#sheetBackdrop');
+    layer.style.height = viewport.height + 'px';
+    layer.style.top = viewport.offsetTop + 'px';
+    const field = document.activeElement;
+    if (field && field.matches('input, textarea, select') && layer.contains(field)) {
+      field.scrollIntoView({ block: 'nearest' });
+    }
+  }
+
   function openSheet(config) {
+    if (!ui.sheet) sheetOpener = document.activeElement;
     ui.sheet = config;
+    $('#toast').classList.remove('show');
     $('#sheetTitle').textContent = config.title;
     $('#sheetBody').innerHTML = config.html;
     $('#sheetBackdrop').hidden = false;
-    $('.sheet').scrollTop = 0;
+    $('#sheet').scrollTop = 0;
     document.body.classList.add('no-scroll');
+    $('#sheetTitle').focus({ preventScroll: true });
+    $$('.appbar, #app, .bottom-nav, #miniTimer, #updateBanner').forEach(el => el.inert = true);
+    sizeSheet();
   }
+
   function closeSheet() {
     ui.sheet = null;
     $('#sheetBackdrop').hidden = true;
+    $('#toast').classList.remove('show');
+    $('#sheetBody').replaceChildren();
     document.body.classList.remove('no-scroll');
+    $$('.appbar, #app, .bottom-nav, #miniTimer, #updateBanner').forEach(el => el.inert = false);
+    const previous = sheetOpener;
+    requestAnimationFrame(() => {
+      if (!ui.sheet && !$('#confirmDialog').open && previous?.isConnected) previous.focus({ preventScroll: true });
+    });
   }
+
+  function cancelSheet() {
+    const config = ui.sheet;
+    if (!config) return;
+    if (config.returnWeek) return openWeekCheckSheet(config.returnWeek);
+    if (config.returnList) return openChecklistListSheet();
+    if (config.returnTime) return openSubjectTimeSheet();
+    closeSheet();
+  }
+
+  function confirmChange(message, label = '삭제', title = '삭제 확인', detail = '') {
+    const dialog = $('#confirmDialog');
+    if (dialog.open) return Promise.resolve(false);
+    $('#confirmTitle').textContent = title;
+    $('#confirmText').textContent = message;
+    $('#confirmDetail').hidden = !detail;
+    $('#confirmDetail').textContent = detail;
+    $('#confirmButton').textContent = label;
+    $('#confirmButton').classList.toggle('primary', label === '업데이트');
+    dialog.returnValue = '';
+    return new Promise(resolve => {
+      dialog.addEventListener('close', () => resolve(dialog.returnValue === 'confirm'), { once: true });
+      dialog.showModal();
+    });
+  }
+
   const fv = (fd, n) => String(fd.get(n) == null ? '' : fd.get(n)).trim();
 
   function openBookSheet(book, subjectId) {
@@ -1930,7 +2047,7 @@
         '<label class="num-field"><small>3단계 말</small><input name="t3" type="number" inputmode="numeric" min="0" max="100" step="5" value="' + num(b.targets[2]) + '"></label>' +
       '</div></div>' +
       '<div class="field-row">' +
-        '<label class="field"><span>진행 방식</span><select name="kind"><option value="slider"' + (b.kind === 'slider' ? ' selected' : '') + '>진행률 슬라이더</option><option value="nine"' + (b.kind === 'nine' ? ' selected' : '') + '>문제별 체크 (N문제)</option></select></label>' +
+        '<label class="field"><span>진행 방식</span><select name="kind"><option value="slider"' + (b.kind === 'slider' ? ' selected' : '') + '>진행률 슬라이더</option><option value="nine"' + (b.kind === 'nine' ? ' selected' : '') + '>문제별 체크</option></select></label>' +
         '<label class="field"><span>문제 수</span><input name="items" type="number" inputmode="numeric" min="1" max="50" step="1" value="' + num(b.items, 9) + '"></label>' +
       '</div>' +
       '<label class="check-inline"><input type="checkbox" name="optional"' + (b.optional ? ' checked' : '') + '><span>조건부 교재 (추가 전엔 진도 계산에서 제외)</span></label>',
@@ -2070,11 +2187,11 @@
 
   function openRoutineSheet(id) {
     const item = id ? state.routine.find((r) => r.id === id) : null;
-    const kinds = [['life', '생활 · 기상/식사/샤워/취침'], ['exercise', '운동'], ['med', '안약 점안'], ['audit', '회계감사'], ['cost', '원가관리회계'], ['fin', '재무관리'], ['adv', '중급회계'], ['study', '기타 공부']];
+    const kinds = [['life', '생활'], ['exercise', '운동'], ['med', '안약 점안'], ['audit', '회계감사'], ['cost', '원가관리회계'], ['fin', '재무관리'], ['adv', '중급회계'], ['study', '기타 공부']];
     const kopts = kinds.map((kk) => '<option value="' + kk[0] + '"' + ((item ? item.kind : 'life') === kk[0] ? ' selected' : '') + '>' + kk[1] + '</option>').join('');
     const html = sheetForm(
       '<div class="field-row">' +
-        '<label class="field"><span>시간</span><input name="time" type="text" value="' + esc(item ? item.time : '') + '" placeholder="08:00 또는 08:15~11:30" required maxlength="20"></label>' +
+        '<label class="field"><span>시간</span><input name="time" type="text" value="' + esc(item ? item.time : '') + '" placeholder="08:15~11:30" required maxlength="20"></label>' +
         '<label class="field"><span>구분</span><select name="kind">' + kopts + '</select></label>' +
       '</div>' +
       '<label class="field"><span>할 일</span><textarea name="title" rows="4" placeholder="예: 💧 안약 점안 (녹내장)" required maxlength="80">' + esc(item ? item.title : '') + '</textarea></label>',
@@ -2103,7 +2220,7 @@
   }
 
   function openFocusAppsSheet() {
-    const list = state.focusApps.length ? state.focusApps.map((a) =>
+    const list = state.focusApps.length ? state.focusApps.slice(0, 4).map((a) =>
       '<div class="app-row"><span class="allow-chip">' + esc(a.text) + '</span><button type="button" class="icon-btn sm ghost" data-action="focus-app-del" data-id="' + a.id + '" aria-label="허용 앱 삭제">✕</button></div>'
     ).join('') : '<div class="empty">허용 앱이 없어요.</div>';
     const html = sheetForm(
@@ -2146,7 +2263,7 @@
     const g = costGoalMin();
     const html = sheetForm(
       '<label class="field"><span>하루 원가 사수 목표 (분)</span><input name="goalMin" type="number" inputmode="numeric" min="30" max="600" step="5" value="' + g + '" required>' +
-        '<p class="field-hint">현재 ' + g + '분 (' + fmtMinH(g) + ') · 절반 기준 자동 ' + costHalfMin() + '분(60%) · 주간 목표 ' + ((g * num(state.settings.costGuard.weekDays, 6)) / 60) + 'h (주 ' + num(state.settings.costGuard.weekDays, 6) + '일 × ' + fmtMinH(g) + ')</p></label>',
+        '<p class="field-hint">현재 ' + g + '분 (' + fmtMinH(g) + ') · 중간 기준 ' + costHalfMin() + '분(60%) · 주간 목표 ' + ((g * num(state.settings.costGuard.weekDays, 6)) / 60) + 'h (주 ' + num(state.settings.costGuard.weekDays, 6) + '일 × ' + fmtMinH(g) + ')</p></label>',
       { submit: '적용' }
     );
     openSheet({ kind: 'costGoal', title: '원가 사수 목표 편집', html });
@@ -2183,7 +2300,7 @@
       '</div>' +
       '<label class="field"><span>설명</span><input name="desc" type="text" value="' + esc(rule.desc || '') + '" placeholder="예: 첫 25분 · 1~2문제" maxlength="40"></label>' +
       '<div class="field"><span>요일별 단원 (일~토)</span><div class="rot-days-grid">' + dayInputs + '</div></div>' +
-      '<div class="field-hint">요일 인덱스: 일요일은 주간 오답 정리로 두는 걸 추천해요. 정복 기준은 ' + esc(PD.rotation.masteryNote) + '</div>',
+      '<div class="field-hint">일요일에는 주간 오답을 정리하세요. 정복 기준은 ' + esc(PD.rotation.masteryNote) + '</div>',
       { submit: '로테이션 저장' }
     );
     openSheet({ kind: 'rotation', id: rule.id, title: '취약 단원 로테이션 편집', html });
@@ -2213,12 +2330,12 @@
     const cur = Math.round(subTime(k, sid) / 60);
     const s = subjectById(sid);
     const html = sheetForm(
-      '<div class="field"><span>오늘 ' + esc(s.name) + ' 총 공부 시간 (분)</span>' +
+      '<label class="field"><span>오늘 ' + esc(s.name) + ' 총 공부 시간 (분)</span>' +
         '<input name="minutes" type="number" inputmode="numeric" min="0" max="1440" step="5" value="' + cur + '" required>' +
-        '<p class="field-hint">지금까지 기록 ' + fmtH(subTime(k, sid)) + ' · 분 단위로 넣으면 그 값으로 덮어써요 (0이면 삭제)</p></div>',
+        '<p class="field-hint">현재 ' + fmtH(subTime(k, sid)) + ' · 입력한 분으로 오늘 합계를 바꿔요. 0을 입력하면 이 과목의 오늘 기록을 지워요.</p></label>',
       { submit: '적용' }
     );
-    openSheet({ kind: 'manual', subject: sid, title: s.name + ' 시간 직접 입력', html });
+    openSheet({ kind: 'manual', returnTime: ui.sheet?.kind === 'subjectTime', subject: sid, title: s.name + ' 시간 직접 입력', html });
   }
 
   function openReviewSheet(weekKey) {
@@ -2234,11 +2351,8 @@
 
   function saveReview(weekKey, good, miss, fix) {
     const i = state.reviews.findIndex((r) => r.weekKey === weekKey);
-    const empty = !good && !miss && !fix;
-    if (empty) {
-      if (i >= 0) state.reviews.splice(i, 1);
-      return false;
-    }
+    if (!good && !miss && !fix) return false;
+    if (reviewDraft?.weekKey === weekKey) reviewDraft = null;
     if (i >= 0) { state.reviews[i].good = good; state.reviews[i].miss = miss; state.reviews[i].fix = fix; state.reviews[i].updatedAt = Date.now(); }
     else state.reviews.push({ id: uid('rv'), weekKey, good, miss, fix, updatedAt: Date.now() });
     return true;
@@ -2267,6 +2381,7 @@
         state.books.push({ id, subject: config.subjectId, title, note: fv(fd, 'note'), status: fv(fd, 'status'), targets: t, kind: bk, items, optional });
         state.bookState[id] = bk === 'nine' ? new Array(items).fill(false) : 0;
       }
+      revealId = config.bookId || state.books.at(-1).id;
       save(); closeSheet(); renderActiveTab(); toast(config.bookId ? '교재를 수정했어요' : '교재를 추가했어요'); return;
     }
     if (kind === 'week') {
@@ -2282,6 +2397,7 @@
         if (state.weeks.some((x) => x.num === n)) return toast(n + '주차는 이미 있어요');
         // 삭제 표시를 지워 두면 기본 주차가 다시 추가되지 않음
         state.weeks.push({ num: n, dateText, note: fv(fd, 'note'), tasks: [] });
+        revealId = String(n);
         ui.weeksRange = n <= 6 ? '1-6' : n <= 14 ? '7-14' : n <= 25 ? '15-25' : '26-99';
         state.weeks.sort((a, b) => a.num - b.num);
       }
@@ -2314,6 +2430,7 @@
       if (!text) return toast('원칙 내용을 넣어 주세요');
       if (config.id) { const p = state.principles.find((x) => x.id === config.id); if (p) p.text = text; }
       else state.principles.push({ id: uid('pr'), text });
+      revealId = config.id || state.principles.at(-1).id;
       save(); closeSheet(); renderActiveTab(); toast('절대 원칙을 저장했어요'); return;
     }
     if (kind === 'exam') {
@@ -2330,13 +2447,16 @@
       } else {
         state.exams.push({ id: uid('ex'), subject, year, round, total, memo, marks: [] });
       }
+      if (!config.examId) ui.examGrade = 'all';
+      if (ui.examSubject !== 'all') ui.examSubject = subject;
+      revealId = config.examId || state.exams.at(-1).id;
       save(); closeSheet(); renderActiveTab(); toast('회차를 저장했어요'); return;
     }
     if (kind === 'manual') {
       const mins = num(fv(fd, 'minutes'), 0);
       if (mins < 0 || mins > 1440) return toast('0~1440분 사이로 넣어 주세요');
       setSubTime(todayKey(), config.subject, Math.round(mins * 60));
-      save(); closeSheet(); renderActiveTab(); toast(subjectById(config.subject).short + ' 오늘 시간을 ' + fmtH(mins * 60) + '으로 저장했어요'); return;
+      save(); cancelSheet(); renderActiveTab(); toast(subjectById(config.subject).short + ' 오늘 시간을 ' + fmtH(mins * 60) + '으로 저장했어요'); return;
     }
     if (kind === 'costGoal') {
       const g = clamp(Math.round(num(fv(fd, 'goalMin'), 150)), 30, 600);
@@ -2356,6 +2476,7 @@
       if (!d || !text) return toast('동작 내용을 넣어 주세요');
       if (config.itemId) { const it = d.items.find((x) => x.id === config.itemId); if (it) it.text = text; }
       else d.items.push({ id: uid('exi'), text });
+      revealId = config.itemId || d.items.at(-1).id;
       save(); closeSheet(); renderActiveTab(); toast('운동 동작을 저장했어요'); return;
     }
     if (kind === 'rotation') {
@@ -2383,6 +2504,8 @@
       } else {
         state.weakUnits.push({ id: uid('wu'), subject, title, memo, status, tag, lastReview: null });
       }
+      positions.set('weak', PD.subjects.findIndex(s => s.id === subject));
+      revealId = config.id || state.weakUnits.at(-1).id;
       save(); closeSheet(); renderActiveTab(); toast('취약 단원을 저장했어요'); return;
     }
     if (kind === 'routine') {
@@ -2390,6 +2513,8 @@
       if (!time || !title) return toast('시간과 할 일을 모두 넣어 주세요');
       if (config.id) { const r = state.routine.find((x) => x.id === config.id); if (r) { r.time = time; r.title = title; r.kind = kindv; } }
       else state.routine.push({ id: uid('rt'), time, title, kind: kindv });
+      revealId = config.id || state.routine.at(-1).id;
+      ui.routineBlock = routineBlockOf({ time });
       save(); closeSheet(); renderActiveTab(); toast('루틴을 저장했어요'); return;
     }
     if (kind === 'focusApps') {
@@ -2400,61 +2525,62 @@
     }
     if (kind === 'review') {
       const ok = saveReview(config.weekKey, fv(fd, 'good'), fv(fd, 'miss'), fv(fd, 'fix'));
-      save(); closeSheet(); renderActiveTab(); toast(ok ? '리뷰를 저장했어요' : '내용이 비어 있어 리뷰를 지웠어요'); return;
+      if (!ok) return toast('한 항목 이상 입력해 주세요');
+      save(); closeSheet(); renderActiveTab(); toast('리뷰를 저장했어요'); return;
     }
   }
 
-  function handleSheetDelete(config) {
+  async function handleSheetDelete(config) {
     const kind = config.kind;
     if (kind === 'book' && config.bookId) {
       const b = state.books.find((x) => x.id === config.bookId);
       if (!b) return closeSheet();
-      if (!confirm('"' + b.title + '" 교재를 삭제할까요? 진행률도 함께 사라져요.')) return;
+      if (!await confirmChange('"' + b.title + '" 교재를 삭제할까요? 진행률도 함께 사라져요.')) return;
       state.books = state.books.filter((x) => x.id !== config.bookId);
       delete state.bookState[config.bookId];
       markRemoved(config.bookId);
     } else if (kind === 'week' && config.num) {
       const w = state.weeks.find((x) => x.num === config.num);
       if (!w) return closeSheet();
-      if (!confirm(w.num + '주차를 삭제할까요? 이 주차의 세부 항목·체크가 함께 사라져요.')) return;
+      if (!await confirmChange(w.num + '주차를 삭제할까요? 이 주차의 세부 항목·체크가 함께 사라져요.')) return;
       state.weeks = state.weeks.filter((x) => x.num !== config.num);
       delete state.weekState[config.num];
       markRemoved('week-' + config.num);
     } else if (kind === 'weekTask') {
       const w = state.weeks.find((x) => x.num === config.num);
       if (!w || !config.tid) return closeSheet();
-      if (!confirm('이 항목을 삭제할까요?')) return;
+      if (!await confirmChange('이 항목을 삭제할까요?')) return;
       w.tasks = w.tasks.filter((t) => t.id !== config.tid);
       if (state.weekState[config.num]) delete state.weekState[config.num][config.tid];
       markRemoved(config.tid);
     } else if (kind === 'exItem' && config.itemId) {
       const d = state.exercise.find((x) => x.day === config.day);
       if (!d) return closeSheet();
-      if (!confirm('이 운동 동작을 삭제할까요?')) return;
+      if (!await confirmChange('이 운동 동작을 삭제할까요?')) return;
       d.items = d.items.filter((x) => x.id !== config.itemId);
       markRemoved(config.itemId);
     } else if (kind === 'weak' && config.id) {
       const u = state.weakUnits.find((x) => x.id === config.id);
       if (!u) return closeSheet();
-      if (!confirm('"' + u.title + '" 단원을 삭제할까요?')) return;
+      if (!await confirmChange('"' + u.title + '" 단원을 삭제할까요?')) return;
       state.weakUnits = state.weakUnits.filter((x) => x.id !== config.id);
       markRemoved(config.id);
     } else if (kind === 'routine' && config.id) {
-      if (!confirm('이 루틴 항목을 삭제할까요?')) return;
+      if (!await confirmChange('이 루틴 항목을 삭제할까요?')) return;
       state.routine = state.routine.filter((x) => x.id !== config.id);
       markRemoved(config.id);
     } else if (kind === 'checklist' && config.id) {
-      if (!confirm('이 체크리스트 항목을 삭제할까요?')) return;
+      if (!await confirmChange('이 체크리스트 항목을 삭제할까요?')) return;
       state.checklist = state.checklist.filter((x) => x.id !== config.id);
       markRemoved(config.id);
     } else if (kind === 'principle' && config.id) {
-      if (!confirm('이 절대 원칙을 삭제할까요?')) return;
+      if (!await confirmChange('이 절대 원칙을 삭제할까요?')) return;
       state.principles = state.principles.filter((x) => x.id !== config.id);
       markRemoved(config.id);
     } else if (kind === 'exam' && config.examId) {
       const ex = state.exams.find((x) => x.id === config.examId);
       if (!ex) return closeSheet();
-      if (!confirm(ex.year + '학년도 ' + ex.round + ' 회차를 삭제할까요? 표시한 O/△/X도 사라져요.')) return;
+      if (!await confirmChange(ex.year + '학년도 ' + ex.round + ' 회차를 삭제할까요? 표시한 O/△/X도 사라져요.')) return;
       state.exams = state.exams.filter((x) => x.id !== config.examId);
       markRemoved(config.examId);
     } else return;
@@ -2465,7 +2591,7 @@
   }
 
   /* ------------------------------------------------------------- actions */
-  function handleAction(action, el) {
+  async function handleAction(action, el) {
     const k = todayKey();
     switch (action) {
       case 'view':
@@ -2474,6 +2600,14 @@
         break;
       case 'sub-tab': {
         const scope = el.dataset.scope, val = el.dataset.val;
+        if (el.classList.contains('quick-card')) {
+          if (val === 'exercise') ui.exerciseSub = 'ex';
+          if (val === 'routine') {
+            const item = state.routine[routineNowInfo().hi];
+            ui.routineBlock = item ? routineBlockOf(item) : routineAutoBlock();
+            revealId = item?.id;
+          }
+        }
         if (scope === 'today' && ['summary', 'cost', 'routine', 'exercise'].indexOf(val) !== -1) ui.todaySub = val;
         else if (scope === 'plan' && ['books', 'weak', 'weeks'].indexOf(val) !== -1) ui.planSub = val;
         else if (scope === 'stats' && ['core', 'charts'].indexOf(val) !== -1) ui.statsSub = val;
@@ -2554,7 +2688,8 @@
         const cw = currentWeekNum(k);
         if (cw >= 1 && cw <= 25) {
           ui.weeksRange = cw <= 6 ? '1-6' : (cw <= 14 ? '7-14' : '15-25');
-          renderPlan();
+          revealId = String(cw);
+          renderActiveTab();
           toast(cw + '주차로 이동했어요');
         } else toast('이번 주차가 없어요');
         break;
@@ -2628,12 +2763,12 @@
       case 'routine-add': openRoutineSheet(null); break;
       case 'focus-toggle': {
         const f = focusEnsure(k); f.on = !f.on; save(); renderActiveTab();
-        toast(f.on ? '집중 모드 ON — 음악·GPT·CPA 트래커 외 딴짓 금지' : '집중 모드 체크를 해제했어요');
+        toast(f.on ? '집중 모드 사용을 기록했어요' : '집중 모드 체크를 해제했어요');
         break;
       }
       case 'focus-kept': {
         const f = focusEnsure(k); f.kept = !f.kept; save(); renderToday();
-        toast(f.kept ? '오늘 집중 지킴 ✅ 기록했어요' : '집중 지킴 체크를 해제했어요');
+        toast(f.kept ? '오늘 집중 지킴을 기록했어요' : '집중 지킴 체크를 해제했어요');
         break;
       }
       case 'focus-distraction': {
@@ -2653,13 +2788,16 @@
         const wStart = mondayOf(k);
         const good = ($('#rvGood') || {}).value || ''; const miss = ($('#rvMiss') || {}).value || ''; const fix = ($('#rvFix') || {}).value || '';
         const ok = saveReview(wStart, good.trim(), miss.trim(), fix.trim());
-        save(); renderStats(); toast(ok ? '이번 주 리뷰를 저장했어요' : '내용이 비어 있어요');
+        if (!ok) return toast('한 항목 이상 입력해 주세요');
+        positions.set('reviews', 0);
+        save(); renderStats(); toast('이번 주 리뷰를 저장했어요');
         break;
       }
       case 'review-edit': openReviewSheet(el.dataset.week); break;
       case 'review-delete': {
         const wk = el.dataset.week;
-        if (!confirm(weekRangeLabel(wk) + ' 주간 리뷰를 삭제할까요?')) break;
+        if (!await confirmChange(weekRangeLabel(wk) + ' 주간 리뷰를 삭제할까요?')) break;
+        if (reviewDraft?.weekKey === wk) reviewDraft = null;
         state.reviews = state.reviews.filter((r) => r.weekKey !== wk);
         save(); renderStats(); toast('리뷰를 삭제했어요');
         break;
@@ -2679,7 +2817,7 @@
       case 'sample-clear': clearSampleData(); break;
       case 'reset-all': resetAll(); break;
       case 'update-check': checkForUpdate(true); break;
-      case 'sheet-cancel': closeSheet(); break;
+      case 'sheet-cancel': cancelSheet(); break;
       case 'sheet-delete': if (ui.sheet) handleSheetDelete(ui.sheet); break;
       default: return false;
     }
@@ -2697,7 +2835,11 @@
       if (!val) { toast('날짜를 골라 주세요'); renderSettings(); return; }
     } else {
       val = Number(t.value);
-      if (!isFinite(val) || val < 0) { toast('0 이상의 숫자를 넣어 주세요'); renderSettings(); return; }
+      if (!t.value || !isFinite(val) || val < 0 || t.validity.rangeOverflow) {
+        t.value = state.settings[group][key];
+        toast('0~' + t.max + '시간 사이로 넣어 주세요');
+        return;
+      }
     }
     if (group === 'period') {
       const np = Object.assign({}, state.settings.period);
@@ -2710,15 +2852,21 @@
     } else if (group === 'goals') {
       state.settings.goals = Object.assign({}, state.settings.goals, { [key]: val });
     }
-    save(); renderActiveTab(); toast('저장됐어요');
+    save(); toast('저장됐어요');
   }
   function applySubjectGoal(t) {
     const sid = t.dataset.goalSubject; const kind = t.dataset.goalKind;
     const val = Number(t.value);
-    if (!isFinite(val) || val < 0 || val > 14) { toast('0~14시간 사이로 넣어 주세요'); renderSettings(); return; }
+    if (!t.value || !isFinite(val) || val < 0 || val > 14) {
+      t.value = state.settings.subjectGoals[sid][kind];
+      toast('0~14시간 사이로 넣어 주세요');
+      return;
+    }
     if (!state.settings.subjectGoals[sid]) state.settings.subjectGoals[sid] = { early: 0, late: 0 };
     state.settings.subjectGoals[sid][kind] = val;
-    save(); renderActiveTab(); toast('과목 목표 시간을 저장했어요');
+    save();
+    $('.allocation-card').outerHTML = allocationCard();
+    toast('과목 목표 시간을 저장했어요');
   }
 
   /* ------------------------------------------------------------- data io */
@@ -2740,14 +2888,17 @@
     e.target.value = '';
     if (!f) return;
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onerror = () => toast('백업 파일을 읽을 수 없어요. 파일을 다시 선택해 주세요.');
+    reader.onload = async () => {
       try {
         const obj = JSON.parse(String(reader.result));
         if (!obj || typeof obj !== 'object' || !obj.logs || !obj.settings) throw new Error('bad');
-        if (!confirm('가져온 데이터로 지금 기록을 덮어쓸까요?')) return;
+        const detail = f.name + ' · 공부 기록 ' + Object.keys(obj.logs).length + '일';
+        if (!await confirmChange('현재 기록과 설정이 백업 파일의 내용으로 바뀝니다. 필요한 기록은 먼저 내보내세요.', '복원', '백업을 복원할까요?', detail)) return;
         const theme = state && state.settings ? state.settings.theme : 'light';
         const next = migrate(obj);
         if (!next.settings.theme) next.settings.theme = theme;
+        reviewDraft = null;
         state = next;
         save(); applyTheme(); renderActiveTab(); updateMiniTimer(); toast('백업 데이터를 복원했어요');
       } catch (err) { toast('올바른 백업 파일이 아니에요'); }
@@ -2755,8 +2906,8 @@
     reader.readAsText(f);
   }
 
-  function loadSampleData() {
-    if (!confirm('기록과 편집 내용을 샘플로 대체할까요? 이전 기록은 백업 파일로만 복원할 수 있어요.')) return;
+  async function loadSampleData() {
+    if (!await confirmChange('기존 기록과 편집 내용은 백업 파일로만 복원할 수 있어요.', '샘플 넣기', '샘플로 바꿀까요?')) return;
     const keepSettings = JSON.parse(JSON.stringify(state.settings));
     const base = defaultState();
     base.settings = keepSettings;
@@ -2819,15 +2970,17 @@
       { id: 'rv-s1', weekKey: addDays(w0, -7), good: '감사 하끝을 매일 아침 먼저 시작해서 3.5h 지킴', miss: '수요일 늦잠으로 2시간 밀림', fix: '전날 밤에 다음 날 첫 과목(감사 하끝)만 정해 두기', updatedAt: Date.now() - 7 * DAY },
       { id: 'rv-s2', weekKey: addDays(w0, -14), good: '원가 타임어택 10분 단축 성공', miss: '재관 70제 마무리 미룸', fix: '재관은 점심 전 1시간 고정 슬롯으로 옮기기', updatedAt: Date.now() - 14 * DAY }
     ];
+    reviewDraft = null;
     state = base;
     save(); applyTheme(); renderActiveTab(); updateMiniTimer();
     toast('샘플 데이터를 넣었어요');
   }
 
-  function clearSampleData() {
+  async function clearSampleData() {
     if (!state.sample) { toast('지울 샘플 데이터가 없어요'); return; }
-    if (!confirm('샘플 데이터를 지우고 빈 기록으로 되돌릴까요? (설정·교재 목록·주차 계획은 유지)')) return;
+    if (!await confirmChange('설정과 교재·주차 목록은 유지돼요. 샘플을 넣은 뒤 직접 기록한 공부 시간과 체크 내역도 지워져요.', '샘플 지우기', '샘플을 지울까요?')) return;
     const d = defaultState();
+    reviewDraft = null;
     state.sample = false;
     state.logs = {};
     state.bookState = d.bookState;
@@ -2846,10 +2999,11 @@
     toast('샘플 데이터를 지웠어요');
   }
 
-  function resetAll() {
-    if (!confirm('모든 기록·설정·편집 내용을 처음 상태로 되돌릴까요? 이 작업은 되돌릴 수 없어요.')) return;
+  async function resetAll() {
+    if (!await confirmChange('모든 공부 기록과 편집 내용, 설정이 삭제돼요. 이 작업은 되돌릴 수 없어요.', '초기화', '전체 초기화할까요?')) return;
     const theme = state.settings.theme;
     state = defaultState();
+    reviewDraft = null;
     state.settings.theme = theme;
     ui.examSubject = 'all'; ui.examGrade = 'all'; ui.chartMode = '7d';
     ui.todaySub = 'summary'; ui.planSub = 'books'; ui.statsSub = 'core'; ui.routineFilter = 'all';
@@ -2876,7 +3030,9 @@
   /* ----------------------------------------------------- service worker */
   let swReg = null, swApplyRequested = false, lastSwCheck = 0, waitingNotified = false;
 
-  function showUpdateBanner(show) { const b = $('#updateBanner'); if (b) b.hidden = !show; }
+  function showUpdateBanner(show) {
+    $('#updateBanner').hidden = !show;
+  }
 
   function applyUpdate() {
     if (swReg && swReg.waiting) {
@@ -2894,10 +3050,11 @@
     showUpdateBanner(true);
     if (waitingNotified) return;
     waitingNotified = true;
-    toast('새 버전이 있어요 — 자동으로 업데이트합니다');
+    // The banner alone announces the update and remains available during editing.
     // 앱을 열자마자 자동 업데이트. 편집 시트가 열려 있으면 배너(1탭)로 남겨 둔다.
     setTimeout(() => {
-      if (ui.sheet || document.hidden) { showUpdateBanner(true); return; }
+      if ($('#updateBanner').hidden) return;
+      if (ui.sheet || reviewDraft || document.activeElement?.matches('input, textarea, select') || $('#confirmDialog').open || document.hidden) { showUpdateBanner(true); return; }
       applyUpdate();
     }, 1300);
   }
@@ -2927,19 +3084,23 @@
     } catch (e) { console.warn('Service Worker 등록 실패', e); }
   }
 
+  let lastUpdateStatus = '—';
   async function checkForUpdate(manual) {
-    const statusEl = $('#updateStatus');
+    function status(message) {
+      lastUpdateStatus = message;
+      if ($('#updateStatus')) $('#updateStatus').textContent = message;
+    }
     if (!swReg) {
       if (manual) toast('이 환경에서는 자동 업데이트를 쓸 수 없어요');
-      if (statusEl) statusEl.textContent = 'Service Worker 미지원';
+      status('자동 업데이트 미지원');
       return;
     }
-    if (manual && statusEl) statusEl.textContent = '확인 중…';
+    if (manual) status('확인 중…');
     try {
       await swReg.update();
       await new Promise((r) => setTimeout(r, 1200));
       if (swReg.waiting) {
-        if (manual) toast('새 버전을 찾았어요 — 업데이트합니다');
+        status('새 버전 준비 완료');
         onNewVersion(swReg.waiting);
         return;
       }
@@ -2957,11 +3118,11 @@
       } else if (manual) {
         toast('최신 버전(v' + APP_VERSION + ')이에요');
       }
-      if (statusEl) statusEl.textContent = '최신 v' + APP_VERSION + ' · ' + tstr + ' 확인';
+      status((remote && remote !== APP_VERSION ? '새 버전 v' + remote : '최신 v' + APP_VERSION) + ' · ' + tstr);
       lastSwCheck = Date.now();
     } catch (e) {
       if (manual) toast('업데이트 확인에 실패했어요');
-      if (statusEl) statusEl.textContent = '확인 실패 — 다시 시도해 주세요';
+      status('확인 실패 · 다시 시도해 주세요');
     }
   }
 
@@ -2982,12 +3143,34 @@
     });
   }
 
+  function transitionView() {
+    if (reduceMotion.matches || !Element.prototype.animate) return;
+    const root = $('#tab-' + ui.tab);
+    root.animate([{ opacity: .74 }, { opacity: 1 }], { duration: 160, easing: 'ease-out' });
+  }
+
   function activate(el) {
     const { action, id, tid, idx } = el.dataset;
     const check = el.matches('[role="checkbox"], .nine-btn');
     const changesProgress = check || ['add-time', 'timer-stop', 'exam-mark', 'exam-undo'].includes(action);
-    if (!changesProgress) return handleAction(action, el);
     const focused = document.activeElement === el;
+    if (!changesProgress) {
+      const navigation = el.matches('.pager button, .subnav-btn, .seg-btn, .switcher button, .quick-card');
+      handleAction(action, el);
+      if (navigation) {
+        transitionView();
+        if (focused) {
+          const target = $$('[data-action]', $('#tab-' + ui.tab)).find(button =>
+            button.dataset.action === action && button.dataset.key === el.dataset.key &&
+            button.dataset.val === el.dataset.val && button.dataset.mode === el.dataset.mode &&
+            (el.closest('.pager') ? button.getAttribute('aria-label') === el.getAttribute('aria-label') :
+              button.dataset.index === el.dataset.index));
+          if (target && !target.disabled) target.focus({ preventScroll: true });
+          else target?.closest('.pager')?.querySelector('select').focus({ preventScroll: true });
+        }
+      }
+      return;
+    }
     animateProgress(() => handleAction(action, el));
     if (!check) return;
     const scope = ui.sheet ? $('#sheetBody') : $('#tab-' + ui.tab);
@@ -2999,6 +3182,8 @@
   }
 
   function bindEvents() {
+    window.visualViewport?.addEventListener('resize', sizeSheet);
+    window.visualViewport?.addEventListener('scroll', sizeSheet);
     document.addEventListener('click', (e) => {
       const navBtn = e.target.closest('.nav-btn');
       if (navBtn) { setTab(navBtn.dataset.nav); return; }
@@ -3007,7 +3192,7 @@
     });
 
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && ui.sheet) { closeSheet(); return; }
+      if (e.key === 'Escape' && ui.sheet && !$('#confirmDialog').open) { cancelSheet(); return; }
       if ((e.key === 'Enter' || e.key === ' ') && e.target && e.target.matches && e.target.matches('[data-action][role="checkbox"], [data-action][role="button"]')) {
         e.preventDefault();
         activate(e.target);
@@ -3016,6 +3201,18 @@
 
     document.addEventListener('input', (e) => {
       const t = e.target;
+      if (t.matches('.review-form textarea')) {
+        const weekKey = mondayOf(todayKey());
+        const draft = { good: $('#rvGood').value, miss: $('#rvMiss').value, fix: $('#rvFix').value };
+        const saved = reviewOf(weekKey);
+        const dirty = Object.keys(draft).some(key => draft[key] !== (saved?.[key] || ''));
+        reviewDraft = dirty ? { weekKey, ...draft } : null;
+        $('.review-form .hint').textContent = dirty ? '작성 중' : weekRangeLabel(weekKey);
+      }
+      if (t.closest('#sheetForm')) {
+        t.removeAttribute('aria-invalid');
+        $('#formError')?.remove();
+      }
       if (t && t.matches && t.matches('[data-range-book]')) {
         const id = t.dataset.rangeBook;
         const v = clamp(Math.round(num(t.value, 0)), 0, 100);
@@ -3039,6 +3236,24 @@
       if (e.target && e.target.id === 'sheetForm') {
         e.preventDefault();
         if (ui.sheet) {
+          const form = e.target;
+          const invalid = Array.from(form.elements).find(field =>
+            (field.required && !field.value.trim()) || field.validity?.badInput ||
+            field.validity?.rangeOverflow || field.validity?.rangeUnderflow);
+          if (invalid) {
+            $('#formError')?.remove();
+            const error = document.createElement('p');
+            error.id = 'formError';
+            error.setAttribute('role', 'alert');
+            const label = invalid.labels?.[0]?.querySelector('span')?.textContent || '입력값';
+            error.textContent = invalid.value.trim() && invalid.min && invalid.max
+              ? label + ' 범위는 ' + invalid.min + '~' + invalid.max + '입니다.'
+              : label + ' 항목을 확인해 주세요.';
+            form.querySelector('.sheet-actions').before(error);
+            invalid.setAttribute('aria-invalid', 'true');
+            invalid.focus();
+            return;
+          }
           const submit = () => handleSheetSubmit(ui.sheet, new FormData(e.target));
           if (['manual', 'costGoal'].includes(ui.sheet.kind)) animateProgress(submit);
           else submit();
@@ -3053,12 +3268,16 @@
     });
 
     const sc = $('#sheetClose');
-    if (sc) sc.addEventListener('click', closeSheet);
+    if (sc) sc.addEventListener('click', cancelSheet);
     const sb = $('#sheetBackdrop');
-    if (sb) sb.addEventListener('click', (e) => { if (e.target === sb) closeSheet(); });
+    if (sb) sb.addEventListener('click', (e) => { if (e.target === sb) cancelSheet(); });
 
+    $('#updateLater').addEventListener('click', () => showUpdateBanner(false));
     const ub = $('#updateNowBtn');
-    if (ub) ub.addEventListener('click', applyUpdate);
+    if (ub) ub.addEventListener('click', async () => {
+      if (reviewDraft && !await confirmChange('저장하지 않은 리뷰는 지워져요.', '업데이트', '지금 업데이트할까요?')) return;
+      applyUpdate();
+    });
 
     const mi = $('#miniInfo');
     if (mi) mi.addEventListener('click', () => { ui.todaySub = 'summary'; setTab('today'); });

@@ -22,6 +22,9 @@
     <span class="update-dot"></span>
     <span class="update-text" id="updateText">새 버전이 준비됐어요</span>
     <button type="button" class="update-btn" id="updateNowBtn">업데이트</button>
+    <button type="button" class="icon-btn ghost" id="updateLater" aria-label="업데이트 나중에 하기">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+    </button>
   </div>
 
   <header class="appbar">
@@ -29,7 +32,8 @@
       <div class="brand-mark" aria-hidden="true">
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19V9"/><path d="M10 19V5"/><path d="M15 19v-7"/><path d="M20 19V8"/></svg>
       </div>
-      <div class="brand-title">CPA 6개월 점검</div>
+      <h1 class="brand-title" id="screenTitle">오늘</h1>
+      <span id="appbarSub"></span>
       <span class="sample-chip" id="sampleChip" hidden>샘플</span>
     </div>
     <div class="appbar-actions">
@@ -47,7 +51,7 @@
     <section id="tab-settings" class="tab-page" data-tab="settings" aria-label="설정" hidden></section>
   </main>
 
-  <div id="miniTimer" class="mini-timer" hidden role="status">
+  <div id="miniTimer" class="mini-timer" hidden role="group" aria-label="미니 스톱워치">
     <button type="button" class="mini-info" id="miniInfo" aria-label="오늘 탭으로 이동">
       <span class="mini-dot"></span>
       <span class="mini-subject" id="miniSubject">회계감사</span>
@@ -87,7 +91,7 @@
     <div id="sheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
       <div class="sheet-grip"></div>
       <div class="sheet-head">
-        <h3 id="sheetTitle" class="sheet-title"></h3>
+        <h3 id="sheetTitle" tabindex="-1" class="sheet-title"></h3>
         <button type="button" class="icon-btn sm" id="sheetClose" aria-label="닫기">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12"/><path d="M18 6L6 18"/></svg>
         </button>
@@ -95,6 +99,18 @@
       <div id="sheetBody"></div>
     </div>
   </div>
+
+  <dialog id="confirmDialog" aria-labelledby="confirmTitle" aria-describedby="confirmText">
+    <form method="dialog">
+      <h3 id="confirmTitle"></h3>
+      <p id="confirmDetail" hidden></p>
+      <p id="confirmText"></p>
+      <div class="sheet-actions">
+        <button class="btn btn-soft" value="cancel" autofocus>취소</button>
+        <button class="btn" id="confirmButton" value="confirm"></button>
+      </div>
+    </form>
+  </dialog>
 
   <input type="file" id="importFile" accept="application/json,.json" hidden>
 
