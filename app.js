@@ -462,6 +462,7 @@
     const ms = timerElapsedMs();
     const show = (t.running || ms > 0) && (ui.tab !== 'today' || ui.todaySub !== 'summary');
     el.hidden = !show;
+    el.classList.toggle('is-running', !!t.running);
     if (!show) return;
     const sid = t.subject || 'audit';
     el.style.setProperty('--c', 'var(--s-' + sid + ')');
@@ -470,6 +471,7 @@
     const mt = $('#miniTime');
     if (mt) mt.textContent = fmtClock(ms);
     const pb = $('#miniPause');
+    if (pb) pb.setAttribute('aria-label', t.running ? '일시정지' : '계속');
     if (pb) pb.innerHTML = t.running
       ? '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><rect x="6" y="5" width="4.2" height="14" rx="1.4"/><rect x="13.8" y="5" width="4.2" height="14" rx="1.4"/></svg>'
       : '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M7.5 5.2v13.6a1 1 0 0 0 1.5.86l11-6.8a1 1 0 0 0 0-1.72l-11-6.8a1 1 0 0 0-1.5.86z"/></svg>';
@@ -560,6 +562,54 @@
     s = s.replace('원가관리회계', '원가').replace('회계감사', '감사').replace('재무관리', '재관').replace('중급회계', '중급');
     return s;
   }
+  // Keep the saved wording intact, including notes on edited routines.
+  function routineCaption(r) {
+    const raw = String(r.title || '').trim();
+    const parts = raw.match(/^(.+?)\s*\((.+)\)$/);
+    const title = (parts ? parts[1] : raw).replace(/^💧\s*/, '') || raw;
+    const note = parts ? parts[2] : '';
+    const [start, end] = String(r.time || '').split('~').map(routineMinutes);
+    const minutes = end != null && start != null ? end - start : 0;
+    const duration = minutes > 0 ? minutes + '분' : '';
+    let main = title;
+    let tag = duration;
+    if (r.kind === 'exercise' && note.includes('안압 안전')) {
+      tag = '안압 안전';
+    } else if (r.kind === 'med') {
+      tag = note || '점안';
+    } else if (r.kind === 'life' && note.includes(' · ')) {
+      const [detail, extra] = note.split(' · ');
+      main += ' · ' + detail;
+      tag = extra;
+    } else if (title.length > 14 && title.includes(' · ')) {
+      const items = title.split(' · ');
+      tag = items.pop();
+      main = items.join(' · ');
+    } else if (!duration && note) {
+      tag = note.split(',')[0];
+    } else if (note && !/^\d/.test(note) && note.length < 12) {
+      tag = note;
+    }
+    return { main, tag };
+  }
+
+  function routineRow(r, on, tag) {
+    const caption = routineCaption(r);
+    const full = esc(r.time + ' ' + r.title);
+    return '<div class="routine-big' + (on ? ' on' : '') + (tag ? ' is-now' : '') +
+      '" data-kind="' + esc(r.kind) + '" data-subject="' + esc(r.kind) + '">' +
+      '<button class="routine-check" data-action="routine-toggle" data-id="' + esc(r.id) +
+        '" role="checkbox" aria-label="' + full + '" aria-checked="' + on + '" title="' + full + '">' +
+        '<span class="checkbox">' + (on ? ICON.check : '') + '</span>' +
+        '<span class="routine-main"><span class="routine-text">' + esc(caption.main) + '</span>' +
+          '<span class="routine-meta"><span class="routine-time">' + esc(String(r.time || '').replace('~', ' – ')) + '</span>' +
+          (caption.tag ? '<span class="routine-tag">' + esc(caption.tag) + '</span>' : '') +
+          (tag ? '<span class="now-chip">' + tag + '</span>' : '') + '</span></span>' +
+      '</button>' +
+      '<button type="button" class="icon-btn sm ghost" data-action="routine-edit" data-id="' + esc(r.id) +
+        '" aria-label="' + esc(caption.main) + ' 루틴 편집">' + ICON.pencil + '</button></div>';
+  }
+
   function routineBrief(k) {
     const list = state.routine;
     if (!list.length) return '루틴 없음';
@@ -720,7 +770,7 @@
       }).join('');
       const timerHtml =
         '<div class="card timer-card compact' + (running ? ' is-running' : '') + '" data-subject="' + activeSid + '">' +
-          '<div class="card-head"><h3>스톱워치</h3><span class="timer-now-sub">' + subjectById(activeSid).short + ' · 오늘 ' + fmtH(todaySub) + '</span></div>' +
+          '<div class="card-head"><h3>스톱워치' + (running ? '<span class="timer-signal" role="status" aria-label="측정 중"></span>' : '') + '</h3><span class="timer-now-sub">' + subjectById(activeSid).short + ' · 오늘 ' + fmtH(todaySub) + '</span></div>' +
           '<div class="subject-chips" role="group" aria-label="공부 과목 선택">' + chips + '</div>' +
           '<div class="timer-row">' +
             '<div class="timer-display" id="timerDisplay" aria-live="off">' + fmtClock(elapsed) + '</div>' +
@@ -862,7 +912,7 @@
         const doneItems = allItems.filter((x) => x.on);
         listHtml = doneItems.length
           ? '<div class="done-grid">' + doneItems.map(({ r }) =>
-              '<button type="button" class="done-tile" data-action="routine-toggle" data-id="' + r.id + '" title="' + esc(r.title) + '">' + ICON.check + '<span>' + esc(r.title) + '</span></button>'
+              '<button type="button" class="done-tile" data-action="routine-toggle" data-id="' + r.id + '" title="' + esc(r.title) + '">' + ICON.check + '<span>' + esc(routineCaption(r).main) + '<small>' + esc(r.time) + '</small></span></button>'
             ).join('') + '</div>'
           : '<div class="card empty-card">완료한 루틴이 없어요</div>';
       } else {
@@ -871,12 +921,7 @@
           ? '<div class="card routine-card">' + rows.map(({ r, i, on }) => {
               const isNow = i === ni.hi;
               const tag = isNow ? (ni.kind === 'now' ? '지금' : (ni.kind === 'next' ? '다음' : '')) : '';
-              return '<div class="routine-big' + (on ? ' on' : '') + (isNow ? ' is-now' : '') + '" data-kind="' + esc(r.kind) + '" data-action="routine-toggle" data-id="' + r.id + '" role="checkbox" aria-checked="' + on + '" tabindex="0">' +
-                '<span class="checkbox">' + (on ? ICON.check : '') + '</span>' +
-                '<span class="routine-main"><span class="routine-time">' + esc(r.time) + (tag ? ' <i class="now-chip">' + tag + '</i>' : '') + '</span>' +
-                '<span class="routine-text">' + esc(r.title) + '</span></span>' +
-                '<button type="button" class="icon-btn sm ghost" data-action="routine-edit" data-id="' + r.id + '" aria-label="루틴 편집">' + ICON.pencil + '</button>' +
-              '</div>';
+              return routineRow(r, on, tag);
             }).join('') + '</div>'
           : '<div class="card empty-card">이 시간대 루틴이 없어요.<br>＋ 추가로 만들어 보세요.</div>';
       }
@@ -943,7 +988,10 @@
     const el = $('#tab-today');
     el.innerHTML = subnav + body;
     updateMiniTimer();
-    paginate(el, '.routine-big', 'routine-' + (ui.routineBlock || routineAutoBlock()), 6);
+    // Reserve a row for the pager only when custom routines need another page.
+    if (el.querySelectorAll('.routine-big').length > 8) {
+      paginate(el, '.routine-big', 'routine-' + (ui.routineBlock || routineAutoBlock()), 7);
+    }
     paginate(el, '.done-tile', 'completed', 10);
     paginate(el, '.ex-big', 'exercise', 5);
   }
@@ -1082,7 +1130,7 @@
             '<button type="button" class="icon-btn sm" data-action="weak-add" data-subject="' + s.id + '" aria-label="' + s.name + ' 취약 단원 추가">' + ICON.plus + '</button>' +
           '</div>' +
           (list.length ? '<div class="weak-list">' + list.map((u) => weakRowHtml(u, false)).join('') + '</div>'
-            : '<div class="weak-empty"><span>' + esc(hint) + '</span><button type="button" class="btn btn-soft btn-sm" data-action="weak-add" data-subject="' + s.id + '">＋ 단원 추가</button></div>') +
+            : '<div class="weak-empty"><b>등록한 취약 단원이 없어요</b><span>' + esc(hint) + '</span><button type="button" class="btn btn-sm" data-action="weak-add" data-subject="' + s.id + '">＋ 단원 추가</button></div>') +
         '</div>';
       });
       body =
@@ -1579,27 +1627,54 @@
 
     const streakHtml =
       '<div class="card streak-card">' +
-        '<div class="streak-icon">' + ICON.flame + '</div>' +
-        '<div class="streak-main"><div class="streak-label">연속 공부 스트릭</div><div class="streak-big">' + streak.cur + '<span>일</span></div><div class="streak-sub">1시간 이상 공부한 날 기준</div></div>' +
-        '<div class="streak-best"><div class="sb-label">최고 기록</div><div class="sb-val">' + streak.best + '일</div></div>' +
+        '<div class="streak-summary"><span class="streak-icon">' + ICON.flame + '</span>' +
+          '<div><h3>연속 공부 ' + streak.cur + '일</h3><span class="hint">최근 7일 · 하루 1시간 이상</span></div>' +
+          '<span class="streak-best">최고 ' + streak.best + '일</span></div>' +
+        '<div class="streak-days">' + dayItems.map(d => {
+          const met = d.total >= 3600;
+          return '<span class="streak-day' + (met ? ' met' : '') + (d.today ? ' today' : '') +
+            '" aria-label="' + d.label + ' ' + esc(fmtH(d.total)) + '">' +
+            '<i>' + (met ? ICON.check : '–') + '</i>' + d.label + '</span>';
+        }).join('') + '</div>' +
       '</div>';
 
     const weekGoalHtml =
       '<div class="card weekgoal-card">' +
-        '<div class="card-head"><h3>주간 목표 달성률</h3><span class="hint">' + weekRangeLabel(wStart) + ' (월~일)</span></div>' +
-        '<div class="wg-top"><div class="wg-big">' + wPct + '<span>%</span></div><div class="wg-nums"><b>' + fmtH(wk.total) + '</b><span> / ' + fmtH(wGoal) + '</span><div class="wg-pace">페이스 목표 ' + fmtH(paceTarget) + ' · ' + (paceDiff >= 0 ? '+' : '−') + fmtH(Math.abs(paceDiff)) + '</div></div></div>' +
-        '<div class="progress-bar big"><span style="width:' + clamp(wPct, 0, 100) + '%"></span></div>' +
-        '<div class="wg-subjects">' +
-          PD.subjects.map((s) => { const v = wk.parts[s.id] || 0; const g = subjGoalSec(s.id, k) * 6; return '<div class="wg-srow" data-subject="' + s.id + '"><span class="dot"></span><span>' + s.short + '</span><b>' + fmtH(v) + '</b><span class="wg-goal">주 목표 ' + Math.round(g / 3600) + 'h</span></div>'; }).join('') +
+        '<div class="card-head"><h3>이번 주 공부 시간</h3><span class="hint">' + weekRangeLabel(wStart) + ' (월~일)</span></div>' +
+        '<div class="wg-top"><div class="wg-nums"><b>' + esc(fmtH(wk.total)) + '</b> / ' + fmtH(wGoal) +
+          '<div class="wg-pace">오늘까지 목표 ' + fmtH(paceTarget) + ' <strong>' +
+            (paceDiff >= 0 ? '+' : '−') + esc(fmtH(Math.abs(paceDiff))) + '</strong></div></div>' +
+          '<div class="wg-ring">' + ringSvg(wPct, 84, 8) + '<b>' + wPct + '%</b></div>' +
         '</div>' +
+      '</div>' +
+      '<div class="card wg-subjects">' +
+        '<div class="card-head"><h3>과목별 주간 기록</h3><span class="hint">공부 시간 / 목표</span></div>' +
+        PD.subjects.map(s => {
+          const actual = wk.parts[s.id] || 0;
+          const goal = subjGoalSec(s.id, k) * 6;
+          const pct = goal ? clamp(actual / goal * 100, 0, 100) : 0;
+          return '<div class="wg-srow" data-subject="' + s.id + '">' +
+            '<span class="dot"></span>' + s.name + '<b>' + esc(fmtH(actual)) + '</b><span>/ ' + fmtH(goal) + '</span>' +
+            '<div class="progress-bar"><span style="width:' + pct + '%"></span></div></div>';
+        }).join('') +
       '</div>';
+
+    function subjectTotals(items, periodLabel) {
+      return '<div class="card subject-totals"><div class="card-head"><h3>과목별 누적 시간</h3>' +
+        '<span class="hint">' + periodLabel + '</span></div><div class="total-grid">' +
+        PD.subjects.map(s => {
+          const total = items.reduce((sum, item) => sum + item.parts[s.id], 0);
+          return '<div data-subject="' + s.id + '"><span class="dot"></span>' + s.name +
+            '<b>' + esc(fmtH(total)) + '</b></div>';
+        }).join('') + '</div></div>';
+    }
 
     const shareHtml =
       '<div class="card chart-card">' +
-        '<div class="card-head"><h3>과목 비중 vs 목표 비중</h3><span class="hint">최근 7일</span></div>' +
+        '<div class="card-head"><h3>과목별 목표와 실제 비중</h3><span class="hint">최근 7일</span></div>' +
         '<div class="chart-wrap">' + shareChartSvg(shareRows) + '</div>' +
         '<div class="chart-legend"><span><i class="lg solid"></i>실제 비중</span><span><i class="lg outline"></i>목표 비중 (' + (st.num >= 3 ? '3단계' : '1~2단계') + ')</span></div>' +
-      '</div>';
+      '</div>' + subjectTotals(dayItems, '최근 7일');
 
     const chartHtml =
       '<div class="card chart-card">' +
@@ -1607,7 +1682,7 @@
         '<div class="chart-wrap">' + stackedBarsSvg(chartItems, ui.chartMode === '4w' ? '최근 4주 주간 공부 시간 막대 차트' : '최근 7일 일별 공부 시간 막대 차트') + '</div>' +
         '<div class="chart-legend">' + PD.subjects.map((s) => '<span><i class="lg solid" style="background:var(--s-' + s.id + ')"></i>' + s.short + '</span>').join('') + '</div>' +
         '<div class="chart-foot">' + (ui.chartMode === '4w' ? '4주 합계 ' + fmtH(chartTotal) + ' · 주 평균 ' + fmtH(chartTotal / 4) : '7일 합계 ' + fmtH(chartTotal) + ' · 일 평균 ' + fmtH(chartTotal / 7)) + '</div>' +
-      '</div>';
+      '</div>' + subjectTotals(chartItems, ui.chartMode === '4w' ? '최근 4주' : '최근 7일');
 
     const diagHtml =
       '<div class="card diag-card">' +
@@ -1640,7 +1715,7 @@
         (r.miss ? '<div class="ri-line"><span>밀린 이유</span><p>' + esc(r.miss) + '</p></div>' : '') +
         (r.fix ? '<div class="ri-line fix"><span>다음 주 수정</span><p>' + esc(r.fix) + '</p></div>' : '') +
       '</div>';
-    }).join('') : '<div class="empty card">아직 저장한 리뷰가 없어요. 첫 주가 끝나면 꼭 한 줄 남겨 보세요.</div>';
+    }).join('') : '<div class="empty card"><b>아직 저장한 리뷰가 없어요</b>리뷰 탭에 이번 주를 한 줄로 남겨 보세요.</div>';
 
     const reviewsHtml =
       '<div class="sec-head sub"><h2>리뷰 히스토리</h2><span class="sec-sub">' + history.length + '주 기록</span></div>' +
@@ -1653,7 +1728,7 @@
     const root = $('#tab-stats');
     root.innerHTML = statsSubnav + (ui.statsSub === 'charts'
       ? panels('charts', [['시간', chartHtml], ['비중', shareHtml], ['리뷰', reviewFormHtml], ['기록', reviewsHtml]])
-      : panels('core', [['요약', streakHtml + weekGoalHtml], ['집중·원가', focusStatHtml + costStatHtml], ['진단', diagHtml]]));
+      : panels('core', [['요약', weekGoalHtml + streakHtml], ['집중·원가', focusStatHtml + costStatHtml], ['진단', diagHtml]]));
     paginate(root, '.diag-item', 'diagnosis', 4);
     paginate(root, '.review-item', 'reviews', 1);
   }
@@ -1665,8 +1740,9 @@
     const g = state.settings.goals;
     const ps = state.principleState[k] || {};
 
+    const officialDate = key => PD.period[key].replace(/-/g, '.');
     const periodCard =
-      '<div class="card">' +
+      '<div class="card period-card">' +
         '<div class="card-head"><h3>기간 · 목표</h3><span class="hint">바꾸면 바로 저장돼요</span></div>' +
         '<div class="field-grid">' +
           '<label class="field"><span>시작일 (1단계)</span><input type="date" data-setting="period.start" value="' + esc(p.start) + '"></label>' +
@@ -1681,7 +1757,12 @@
           '<label class="field"><span>주간 목표 (h)</span><input type="number" inputmode="decimal" step="1" min="0" max="150" data-setting="goals.weekly" value="' + num(g.weekly) + '"></label>' +
           '<label class="field"><span>일요일 목표 (h)</span><input type="number" inputmode="decimal" step="0.5" min="0" max="12" data-setting="goals.sunday" value="' + num(g.sunday) + '"></label>' +
         '</div>' +
-        '<div class="gt-note">공식 공고(금융위원회 제2026-767호): 제62회 2차 시험 <b>' + esc(p.exam) + ' ~ ' + esc(p.examEnd || p.exam) + '</b> · 원서접수 <b>' + esc(p.applyStart) + ' ~ ' + esc(p.applyEnd) + ' 18:00</b> · 합격자 발표 <b>' + esc(p.resultDate) + '</b></div>' +
+      '</div>' +
+      '<div class="card official-dates">' +
+        '<div class="card-head"><h3>제62회 2차 시험</h3><span class="hint">금융위원회 제2026-767호</span></div>' +
+        '<div class="info-row"><span>원서 접수</span><b>' + officialDate('applyStart') + ' ~ ' + officialDate('applyEnd').slice(5) + ' 18:00</b></div>' +
+        '<div class="info-row"><span>시험일</span><b>' + officialDate('exam') + ' ~ ' + officialDate('examEnd').slice(5) + '</b></div>' +
+        '<div class="info-row"><span>합격자 발표</span><b>' + officialDate('resultDate') + '</b></div>' +
       '</div>';
 
     const sgRows = PD.subjects.map((s) => {
@@ -1693,13 +1774,26 @@
     const sumEarly = PD.subjects.reduce((a, s) => a + num(state.settings.subjectGoals[s.id].early), 0);
     const sumLate = PD.subjects.reduce((a, s) => a + num(state.settings.subjectGoals[s.id].late), 0);
 
+    function allocation(label, phase, sum) {
+      const bar = PD.subjects.map(s => {
+        const share = sum ? num(state.settings.subjectGoals[s.id][phase]) / sum * 100 : 0;
+        return '<i data-subject="' + s.id + '" style="width:' + share + '%"></i>';
+      }).join('');
+      return '<div class="allocation"><span>' + label + '</span><b>' + Number(sum.toFixed(2)) + 'h</b>' +
+        '<div class="allocation-bar" aria-hidden="true">' + bar + '</div></div>';
+    }
+
     const goalCard =
       '<div class="card">' +
-        '<div class="card-head"><h3>과목별 일일 목표 시간</h3><span class="hint">합계 ' + sumEarly + 'h → ' + sumLate + 'h</span></div>' +
+        '<div class="card-head"><h3>과목별 일일 목표 시간</h3><span class="hint">시간 단위</span></div>' +
         '<div class="goal-table">' +
           '<div class="gt-head"><span>과목</span><span>1~4월</span><span>5~6월</span></div>' + sgRows +
         '</div>' +
-        '<div class="gt-note">1~2단계(1~4월)와 3단계(5~6월) 목표를 따로 정할 수 있어요. 감사는 절대 원칙 1에 따라 3.5h 이상 유지.</div>' +
+      '</div>' +
+      '<div class="card allocation-card">' +
+        '<h3>단계별 하루 배분</h3>' +
+        allocation('1~2단계', 'early', sumEarly) + allocation('3단계', 'late', sumLate) +
+        '<p>회계감사는 하루 3.5시간 이상을 유지하세요.</p>' +
       '</div>';
 
     const pRows = state.principles.length ? state.principles.map((pr, i) => {
@@ -1711,42 +1805,73 @@
       '</div>';
     }).join('') : '<div class="empty">원칙이 없어요. "+ 원칙 추가"로 만들어 보세요.</div>';
 
+    const checked = state.principles.filter(pr => ps[pr.id]).length;
+    const principlePct = state.principles.length ? checked / state.principles.length * 100 : 0;
     const principleCard =
-      '<div class="card">' +
+      '<div class="card daily-principles">' +
+        '<div class="card-head"><h3>오늘 지킨 원칙</h3><span class="hint">' + fullDateKR(k) + '</span></div>' +
+        '<div class="principle-score"><b>' + checked + '</b> / ' + state.principles.length + '개</div>' +
+        '<div class="progress-bar"><span style="width:' + principlePct + '%"></span></div>' +
+        '<p>날짜가 바뀌면 새로 체크해요.</p>' +
+      '</div>' +
+      '<div class="card principle-card">' +
         '<div class="card-head"><h3>일일 절대 원칙</h3><button type="button" class="link-btn" data-action="principle-add">＋ 원칙 추가</button></div>' +
-        '<div class="hint block">오늘(' + fullDateKR(k) + ') 기준 확인 체크 · 날짜가 바뀌면 새로 체크해요</div>' +
         '<div class="check-list">' + pRows + '</div>' +
       '</div>';
 
+    const loggedDays = Object.keys(state.logs).filter(day => dayTotal(day) > 0).length;
+    const marks = state.exams.reduce((sum, ex) => sum + ex.marks.length, 0);
     const dataCard =
-      '<div class="card">' +
-        '<div class="card-head"><h3>데이터</h3>' + (state.sample ? '<span class="mini-badge due">샘플 데이터</span>' : '') + '</div>' +
+      '<div class="card storage-card">' +
+        '<div class="card-head"><h3>이 기기의 기록</h3>' + (state.sample ? '<span class="mini-badge due">샘플 데이터</span>' : '') + '</div>' +
+        '<div class="record-counts">' +
+          '<span>공부한 날<b>' + loggedDays + '일</b></span>' +
+          '<span>기출 표시<b>' + marks + '문제</b></span>' +
+          '<span>주간 리뷰<b>' + state.reviews.length + '개</b></span>' +
+        '</div>' +
+        '<p>기록은 이 브라우저에만 저장돼요. 브라우저 데이터를 지우거나 기기를 옮기기 전에 백업해 주세요.</p>' +
+      '</div>' +
+      '<div class="card backup-card">' +
+        '<h3>백업과 복원</h3>' +
+        '<p>JSON 파일을 가져오면 지금 기록을 덮어써요.</p>' +
         '<div class="btn-grid">' +
-          '<button type="button" class="btn btn-soft" data-action="export-json">' + ICON.download + '<span>JSON 내보내기</span></button>' +
-          '<button type="button" class="btn btn-soft" data-action="import-json">' + ICON.upload + '<span>JSON 가져오기</span></button>' +
+          '<button type="button" class="btn btn-primary" data-action="export-json">' + ICON.download + 'JSON 내보내기</button>' +
+          '<button type="button" class="btn btn-soft" data-action="import-json">' + ICON.upload + 'JSON 가져오기</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="card reset-card">' +
+        '<h3>샘플과 초기화</h3>' +
+        '<p>샘플을 넣으면 기존 기록과 편집 내용이 대체돼요. 샘플을 지워도 이전 기록은 복원되지 않아요.</p>' +
+        '<div class="btn-grid">' +
           '<button type="button" class="btn btn-soft" data-action="sample-load">샘플 데이터 넣기</button>' +
-          '<button type="button" class="btn btn-soft" data-action="sample-clear">샘플 지우기</button>' +
+          '<button type="button" class="btn btn-soft" data-action="sample-clear"' + (state.sample ? '' : ' disabled') + '>샘플 지우기</button>' +
         '</div>' +
         '<button type="button" class="btn btn-danger-soft full" data-action="reset-all">전체 초기화 (모든 기록 삭제)</button>' +
-        '<div class="gt-note">모든 기록은 이 기기 브라우저(localStorage)에만 저장돼요. 서버로 보내지 않으니 브라우저 데이터를 지우면 함께 사라져요 — 가끔 JSON 백업을 받아 두세요.</div>' +
       '</div>';
 
     const infoCard =
-      '<div class="card">' +
-        '<div class="card-head"><h3>앱 정보</h3><span class="hint">v' + APP_VERSION + ' · 계획 리비전 r' + PD.revision + '</span></div>' +
-        '<div class="info-rows">' +
-          '<div class="info-row"><span>버전</span><b>v' + APP_VERSION + '</b></div>' +
-          '<div class="info-row"><span>업데이트</span><button type="button" class="btn btn-soft btn-sm" data-action="update-check">' + ICON.refresh + '<span>업데이트 확인</span></button></div>' +
-          '<div class="info-row"><span>마지막 확인</span><b id="updateStatus">—</b></div>' +
-        '</div>' +
-        '<div class="gt-note">새 버전이 배포되면 앱을 열 때 자동으로 감지해 토스트로 알리고 새로고침해요. 홈 화면에 추가하면 앱처럼 열려요 (Chrome ⋮ → 홈 화면에 추가).</div>' +
+      '<div class="card app-identity">' +
+        '<img src="./icons/icon-192.png" width="72" height="72" alt="">' +
+        '<div><h3>' + esc(PD.appName) + '</h3><span>v' + APP_VERSION + ' · 계획 리비전 ' + PD.revision + '</span></div>' +
+      '</div>' +
+      '<div class="card update-card">' +
+        '<h3>앱 업데이트</h3>' +
+        '<p>앱을 열면 새 버전을 확인하고 자동으로 업데이트해요. 편집 중에는 저장한 뒤 배너를 눌러 주세요.</p>' +
+        '<div class="info-row"><span>마지막 확인</span><b id="updateStatus" role="status">—</b></div>' +
+        '<button type="button" class="btn btn-primary full" data-action="update-check">' + ICON.refresh + '업데이트 확인</button>' +
+      '</div>' +
+      '<div class="card install-card">' +
+        '<h3>홈 화면에 추가</h3>' +
+        '<p>홈 화면의 아이콘을 누르면 앱을 바로 열 수 있어요.</p>' +
+        '<div class="info-row"><span>Chrome</span><b>메뉴 ⋮ → 홈 화면에 추가</b></div>' +
+        '<div class="info-row"><span>Safari</span><b>공유 → 홈 화면에 추가</b></div>' +
       '</div>';
 
     const root = $('#tab-settings');
     root.innerHTML = panels('settings', [
       ['일정', periodCard], ['목표', goalCard], ['원칙', principleCard], ['데이터', dataCard], ['정보', infoCard]
     ]);
-    paginate(root, '.check-list > *', 'principles', 6);
+    paginate(root, '.check-list > *', 'principles', 3);
   }
 
   /* ------------------------------------------------------- render switch */
@@ -1952,7 +2077,7 @@
         '<label class="field"><span>시간</span><input name="time" type="text" value="' + esc(item ? item.time : '') + '" placeholder="08:00 또는 08:15~11:30" required maxlength="20"></label>' +
         '<label class="field"><span>구분</span><select name="kind">' + kopts + '</select></label>' +
       '</div>' +
-      '<label class="field"><span>할 일</span><input name="title" type="text" value="' + esc(item ? item.title : '') + '" placeholder="예: 💧 안약 점안 (녹내장)" required maxlength="80"></label>',
+      '<label class="field"><span>할 일</span><textarea name="title" rows="4" placeholder="예: 💧 안약 점안 (녹내장)" required maxlength="80">' + esc(item ? item.title : '') + '</textarea></label>',
       { submit: item ? '수정 저장' : '루틴 추가', deleteLabel: item ? '삭제' : null }
     );
     openSheet({ kind: 'routine', id: item ? item.id : null, title: item ? '루틴 편집' : '루틴 항목 추가', html });
@@ -2631,7 +2756,7 @@
   }
 
   function loadSampleData() {
-    if (Object.keys(state.logs).length && !confirm('지금 기록을 샘플 데이터로 덮어쓸까요? (되돌리려면 "샘플 지우기")')) return;
+    if (!confirm('기록과 편집 내용을 샘플로 대체할까요? 이전 기록은 백업 파일로만 복원할 수 있어요.')) return;
     const keepSettings = JSON.parse(JSON.stringify(state.settings));
     const base = defaultState();
     base.settings = keepSettings;
@@ -2696,11 +2821,11 @@
     ];
     state = base;
     save(); applyTheme(); renderActiveTab(); updateMiniTimer();
-    toast('샘플 데이터를 넣었어요 — 설정에서 "샘플 지우기"로 되돌릴 수 있어요');
+    toast('샘플 데이터를 넣었어요');
   }
 
   function clearSampleData() {
-    if (!state.sample && !Object.keys(state.logs).length) { toast('지울 샘플 데이터가 없어요'); return; }
+    if (!state.sample) { toast('지울 샘플 데이터가 없어요'); return; }
     if (!confirm('샘플 데이터를 지우고 빈 기록으로 되돌릴까요? (설정·교재 목록·주차 계획은 유지)')) return;
     const d = defaultState();
     state.sample = false;
@@ -2841,19 +2966,51 @@
   }
 
   /* --------------------------------------------------------------- events */
+  // Renders replace the DOM, so CSS transitions alone lose the previous widths.
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const progressSelector = '.cg-fill, .progress-bar > span, .qc-bar > span, .wt-bar > span, .ratio-bar > span, .sg-row .bar > span';
+  function animateProgress(render) {
+    if (reduceMotion.matches || !Element.prototype.animate) return render();
+    const root = $('#tab-' + ui.tab);
+    const bars = () => $$(progressSelector, root).concat(ui.sheet ? $$(progressSelector, $('#sheetBody')) : []);
+    const widths = bars().map(bar => bar.style.width);
+    render();
+    bars().forEach((bar, i) => {
+      const width = bar.style.width;
+      if (!widths[i] || width === widths[i]) return;
+      bar.animate([{ width: widths[i] }, { width }], { duration: 320, easing: 'cubic-bezier(.2,.75,.25,1)' });
+    });
+  }
+
+  function activate(el) {
+    const { action, id, tid, idx } = el.dataset;
+    const check = el.matches('[role="checkbox"], .nine-btn');
+    const changesProgress = check || ['add-time', 'timer-stop', 'exam-mark', 'exam-undo'].includes(action);
+    if (!changesProgress) return handleAction(action, el);
+    const focused = document.activeElement === el;
+    animateProgress(() => handleAction(action, el));
+    if (!check) return;
+    const scope = ui.sheet ? $('#sheetBody') : $('#tab-' + ui.tab);
+    const next = $$('[data-action]', scope).find(({ dataset: d }) =>
+      d.action === action && d.id === id && d.tid === tid && d.idx === idx);
+    if (!next) return;
+    if (focused) next.focus({ preventScroll: true });
+    if (next.matches('[aria-checked="true"], [aria-pressed="true"]')) next.classList.add('just-checked');
+  }
+
   function bindEvents() {
     document.addEventListener('click', (e) => {
       const navBtn = e.target.closest('.nav-btn');
       if (navBtn) { setTab(navBtn.dataset.nav); return; }
       const el = e.target.closest('[data-action]');
-      if (el) { handleAction(el.dataset.action, el); return; }
+      if (el) activate(el);
     });
 
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && ui.sheet) { closeSheet(); return; }
       if ((e.key === 'Enter' || e.key === ' ') && e.target && e.target.matches && e.target.matches('[data-action][role="checkbox"], [data-action][role="button"]')) {
         e.preventDefault();
-        handleAction(e.target.dataset.action, e.target);
+        activate(e.target);
       }
     });
 
@@ -2881,7 +3038,11 @@
     document.addEventListener('submit', (e) => {
       if (e.target && e.target.id === 'sheetForm') {
         e.preventDefault();
-        if (ui.sheet) handleSheetSubmit(ui.sheet, new FormData(e.target));
+        if (ui.sheet) {
+          const submit = () => handleSheetSubmit(ui.sheet, new FormData(e.target));
+          if (['manual', 'costGoal'].includes(ui.sheet.kind)) animateProgress(submit);
+          else submit();
+        }
       }
     });
 
