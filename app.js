@@ -405,8 +405,10 @@
     todaySub: 'summary',   // summary | cost | routine | exercise
     planSub: 'books',      // books | weak | weeks
     statsSub: 'core',      // core | charts
-    routineFilter: 'all',  // all | todo | done
-    openWeeks: null,   // Set<number> | null (null -> 기본 열림 계산)
+    routineBlock: null,    // null -> 현재 시각 시간대 자동 선택 (am | pm | eve | done)
+    routineFilter: 'all',
+    exerciseSub: 'ex',     // ex | focus
+    weeksRange: null,      // null -> 현재 주차 범위 자동 (1-6 | 7-14 | 15-25)
     examSubject: 'all',
     examGrade: 'all',
     chartMode: '7d',
@@ -573,31 +575,33 @@
     return prefix + start + ' ' + shortRoutineTitle(r.title);
   }
 
+  /* 루틴 시간대 블록 (오전/오후/저녁·밤) */
+  const ROUTINE_BLOCKS = [['am', '오전'], ['pm', '오후'], ['eve', '저녁·밤'], ['done', '완료']];
+  function routineBlockOf(r) {
+    const s = routineMinutes(String(r.time || '').split('~')[0]);
+    if (s == null) return 'am';
+    if (s < 12 * 60) return 'am';
+    if (s < 18 * 60) return 'pm';
+    return 'eve';
+  }
+  function routineAutoBlock() {
+    const d = new Date();
+    const m = d.getHours() * 60 + d.getMinutes();
+    if (m < 12 * 60) return 'am';
+    if (m < 18 * 60) return 'pm';
+    return 'eve';
+  }
+
   /* ================================================================ TODAY */
   function renderToday() {
     const k = todayKey();
-    const st = stageInfo(k);
     const p = period();
     const isSun = weekdayIdx(k) === 0;
     const dExam = daysBetween(k, p.exam);
-    const dStart = daysBetween(k, p.start);
-
-    /* 공통 수치 */
     const ov = overallPct();
     const wStatsH = weakStats();
     const dangerN = wStatsH.danger.length;
-    let dLabel, dValue;
-    if (dExam >= 0) { dLabel = '시험까지'; dValue = 'D-' + dExam; }
-    else { dLabel = '시험 종료'; dValue = 'D+' + (-dExam); }
-    let heroSub;
-    if (dStart > 0) heroSub = '개강까지 D-' + dStart + ' · ' + mdLabel(p.start) + '(' + WD_KR[weekdayIdx(p.start)] + ') 시작 · 25주';
-    else if (dExam >= 0) heroSub = clamp(Math.floor(daysBetween(p.start, k) / 7) + 1, 1, 25) + '주차 · ' + (daysBetween(p.start, k) + 1) + '일차 · ' + st.title;
-    else heroSub = '25주 여정 완주 · 수고했어요!';
-    let stagePill;
-    if (st.num >= 1 && st.num <= 3) stagePill = st.name + ' · ' + stageRangeLabel(st.num);
-    else if (st.num === 0) stagePill = '1단계 · ' + stageRangeLabel(1);
-    else stagePill = '시험 후';
-    const stagePill2 = st.num === 0 ? '<span class="hero-pill faint">시작 전</span>' : (st.num === 4 ? '' : '<span class="hero-pill faint">' + Math.round(st.frac * 100) + '% 진행</span>');
+    const wTotalN = state.weakUnits.length;
 
     /* 스톱워치 */
     const t = state.timer;
@@ -606,7 +610,7 @@
     const running = !!t.running;
     const hasElapsed = elapsed > 0;
     const todaySub = subTime(k, activeSid);
-    const toggleLabel = running ? '일시정지' : (hasElapsed ? '계속하기' : '시작');
+    const toggleLabel = running ? '일시정지' : (hasElapsed ? '계속' : '시작');
     const toggleIcon = running ? ICON.pause : ICON.play;
 
     /* 오늘 목표 */
@@ -614,7 +618,6 @@
     const dayTot = dayTotal(k);
     const dayPct = dayGoal > 0 ? Math.round((dayTot / dayGoal) * 100) : 0;
     const fillPct = clamp(dayPct, 0, 100);
-    const remain = Math.max(0, dayGoal - dayTot);
     const auditGoal = subjGoalSec('audit', k);
     const auditSec = subTime(k, 'audit');
 
@@ -660,60 +663,57 @@
     let body = '';
 
     if (sub === 'summary') {
-      /* 히어로 압축 */
+      /* 1) 히어로 1줄 */
+      const dday = dExam >= 0 ? 'D-' + dExam : 'D+' + (-dExam);
+      const examRange = mdLabel(p.exam) + '~' + mdLabel(p.examEnd || p.exam);
+      const applyRange = '접수 ' + mdLabel(p.applyStart) + '~' + mdLabel(p.applyEnd);
       const heroHtml =
-        '<div class="hero hero-sm" data-stage="' + (st.num === 0 ? 'pre' : st.num === 4 ? 'done' : 's' + st.num) + '">' +
-          '<div class="hero-main">' +
-            '<div class="hero-left">' +
-              '<div class="hero-pills"><span class="hero-pill">' + stagePill + '</span>' + stagePill2 + '</div>' +
-              '<div class="hero-dday-row"><span class="hero-dlabel">' + dLabel + '</span><span class="hero-dday-badge">' + dValue + '</span></div>' +
-              '<div class="hero-sub">' + esc(heroSub) + '</div>' +
-              '<div class="hero-official"><span>원서접수 ' + mdLabel(p.applyStart) + '~' + mdLabel(p.applyEnd) + '</span><span>합격발표 ' + mdLabel(p.resultDate) + '</span></div>' +
-            '</div>' +
-            '<div class="hero-ring" aria-label="교재 진도 ' + ov + '%">' + ringSvg(ov, 62, 8) + '<div class="hero-ring-txt"><b>' + ov + '%</b><span>교재 진도</span></div></div>' +
-          '</div>' +
+        '<div class="hero-toss">' +
+          '<div class="hero-dday">' + dday + '</div>' +
+          '<div class="hero-meta">' + examRange + ' · ' + applyRange + '</div>' +
+          '<div class="hero-pct" aria-label="교재 진도 ' + ov + '%"><b>' + ov + '%</b><span>진도</span></div>' +
         '</div>';
 
-      /* 스톱워치 (과목 선택 · 시작 · 종료) */
+      /* 2) 스톱워치 */
       const chips = PD.subjects.map((s) => {
         const on = s.id === activeSid;
-        return '<button type="button" class="subj-chip' + (on ? ' active' : '') + '" data-action="timer-select" data-subject="' + s.id + '" style="--c:var(--s-' + s.id + ');--cs:var(--s-' + s.id + '-soft)" aria-pressed="' + on + '">' + s.short + '</button>';
+        return '<button type="button" class="subj-chip' + (on ? ' active' : '') + '" data-action="timer-select" data-subject="' + s.id + '" style="--c:var(--s-' + s.id + ')" aria-pressed="' + on + '">' + s.short + '</button>';
       }).join('');
       const timerHtml =
-        '<div class="card timer-card compact" data-subject="' + activeSid + '">' +
+        '<div class="card timer-card compact' + (running ? ' is-running' : '') + '" data-subject="' + activeSid + '">' +
           '<div class="card-head"><h3>스톱워치</h3><span class="timer-now-sub">' + subjectById(activeSid).short + ' · 오늘 ' + fmtH(todaySub) + '</span></div>' +
           '<div class="subject-chips" role="group" aria-label="공부 과목 선택">' + chips + '</div>' +
-          '<div class="timer-display" id="timerDisplay" aria-live="off">' + fmtClock(elapsed) + '</div>' +
-          '<div class="timer-status" id="timerStatus">' + subjectById(activeSid).name + (running ? ' · 공부 중' : (hasElapsed ? ' · 일시정지됨' : ' · 대기')) + '</div>' +
-          '<div class="timer-actions">' +
-            '<button type="button" class="btn btn-timer' + (running ? ' is-pause' : '') + '" data-action="timer-toggle" style="--c:var(--s-' + activeSid + ')">' + toggleIcon + '<span>' + toggleLabel + '</span></button>' +
-            '<button type="button" class="btn btn-soft" data-action="timer-stop"' + ((hasElapsed || running) ? '' : ' disabled') + '>' + ICON.stop + '<span>종료·기록</span></button>' +
+          '<div class="timer-row">' +
+            '<div class="timer-display" id="timerDisplay" aria-live="off">' + fmtClock(elapsed) + '</div>' +
+            '<button type="button" class="btn btn-timer' + (running ? ' is-pause' : '') + '" data-action="timer-toggle" style="--c:var(--s-' + activeSid + ')" aria-label="' + toggleLabel + '">' + toggleIcon + '<span>' + toggleLabel + '</span></button>' +
+            '<button type="button" class="btn btn-stop" data-action="timer-stop"' + ((hasElapsed || running) ? '' : ' disabled') + ' aria-label="종료 기록">' + ICON.stop + '<span>종료</span></button>' +
           '</div>' +
         '</div>';
 
-      /* 오늘 총 목표 막대 + 감사 경고 */
-      let auditCompact;
+      /* 3) 오늘 목표 바 */
+      let goalChip;
       if (!isSun) {
         if (auditSec < auditGoal) {
           const lvl = auditSec < auditGoal * 0.5 ? 'bad' : 'warn';
-          auditCompact = '<div class="warn-banner compact ' + lvl + '"><span class="wb-icon">!</span><span><b>감사 ' + fmtH(auditGoal - auditSec) + ' 남음</b> · 절대 원칙 1</span></div>';
+          goalChip = '<span class="goal-chip ' + lvl + '">감사 ' + fmtH(auditGoal - auditSec) + ' 남음</span>';
         } else {
-          auditCompact = '<div class="warn-banner compact good"><span class="wb-icon">✓</span><span><b>감사 ' + fmtH(auditSec) + ' 달성</b> · 절대 원칙 1</span></div>';
+          goalChip = '<span class="goal-chip good">✓ 감사 ' + fmtH(auditSec) + '</span>';
         }
       } else {
-        auditCompact = '<div class="warn-banner compact info"><span class="wb-icon">☀</span><span><b>일요일 ' + num(state.settings.goals.sunday) + 'h만</b> · 하끝 인출 + 주간 오답</span></div>';
+        goalChip = '<span class="goal-chip info">일요일 ' + num(state.settings.goals.sunday) + 'h만</span>';
       }
       const goalHtml =
-        '<div class="card goals-card compact">' +
-          '<div class="card-head"><h3>오늘 목표 <span class="goal-frac' + (dayTot >= dayGoal && dayGoal > 0 ? ' done' : '') + '">' + fmtH(dayTot) + ' <small>/ ' + fmtH(dayGoal) + '</small></span></h3>' +
-            '<button type="button" class="link-btn sm" data-action="subject-time-sheet">과목별 ±</button></div>' +
-          '<div class="progress-bar big"><span style="width:' + fillPct + '%"></span></div>' +
-          '<div class="goal-meta"><span><b>' + dayPct + '%</b> 달성</span><span>' + (remain > 0 ? '남은 ' + fmtH(remain) : '목표 달성 ✓') + '</span></div>' +
-          auditCompact +
+        '<div class="card goal-card">' +
+          '<div class="goal-row">' +
+            '<div class="goal-frac' + (dayTot >= dayGoal && dayGoal > 0 ? ' done' : '') + '">' + fmtH(dayTot) + ' <small>/ ' + fmtH(dayGoal) + '</small></div>' +
+            goalChip +
+            '<button type="button" class="btn btn-mini-time" data-action="subject-time-sheet">시간 ±</button>' +
+          '</div>' +
+          '<div class="progress-bar"><span style="width:' + fillPct + '%"></span></div>' +
         '</div>';
 
-      /* 2×2 바로가기 버튼 카드 */
-      const cgSub = cgSt === 'full' ? '오늘 확보 완료 ✓' : ('확보까지 ' + cgRemain + '분');
+      /* 4) 2×2 버튼 타일 */
+      const cgSub = cgSt === 'full' ? '확보 완료 ✓' : ('확보까지 ' + cgRemain + '분');
       const weakSub = !rotTotal ? '선제 타격 없음' : (rotDone >= rotTotal ? '선제 타격 완료 ✓' : '선제 타격 ' + rotDone + '/' + rotTotal);
       const routineSub = routineBrief(k);
       const exSub = exD ? (WD_KR[weekdayIdx(k)] + '·' + exD.title) : '오늘 운동 없음';
@@ -728,7 +728,7 @@
           '<button type="button" class="quick-card" data-action="sub-tab" data-scope="today" data-val="cost" data-tone="' + (dangerN > 0 ? 'bad' : 'good') + '">' +
             '<span class="qc-top"><span class="qc-title">취약 단원</span><span class="qc-arrow">›</span></span>' +
             '<span class="qc-big">위험 ' + dangerN + '개</span>' +
-            '<span class="qc-sub' + (rotTotal && rotDone >= rotTotal ? ' ok' : '') + '">' + weakSub + '</span>' +
+            '<span class="qc-sub' + (rotTotal && rotDone >= rotTotal ? ' ok' : '') + '">' + weakSub + '</span>' + barSpan(rotTotal ? Math.round((rotDone / rotTotal) * 100) : 0) +
           '</button>' +
           '<button type="button" class="quick-card" data-action="sub-tab" data-scope="today" data-val="routine" data-tone="' + (rTotal && rDone >= rTotal ? 'good' : 'primary') + '">' +
             '<span class="qc-top"><span class="qc-title">오늘 루틴</span><span class="qc-arrow">›</span></span>' +
@@ -747,161 +747,158 @@
 
     if (sub === 'cost') {
       const cgAlertHtml = cgAlertOn
-        ? '<div class="cg-alert" role="alert"><span class="cg-alert-icon">!</span><div><b>원가 시간이 줄고 있어요!</b> 오늘 첫 30분 취약 단원부터 시작해 봐요.</div></div>'
+        ? '<div class="cg-alert" role="alert"><span class="cg-alert-icon">!</span><span><b>원가 시간이 줄고 있어요!</b> 첫 30분 취약 단원부터</span></div>'
         : '';
       const cgStText = cgSt === 'full' ? '확보 완료' : (cgSt === 'half' ? '절반 확보' : '미달 주의');
       const costGuardHtml =
-        '<div class="card cost-guard-card" data-status="' + cgSt + '">' +
-          '<div class="card-head"><h3>원가 사수 게이지 <span class="cg-badge ' + cgSt + '">' + cgStText + '</span></h3>' +
-            '<button type="button" class="link-btn" data-action="cg-edit">목표 편집</button></div>' +
+        '<div class="card cg-card" data-status="' + cgSt + '">' +
+          '<div class="card-head"><h3>원가 사수 <span class="cg-badge ' + cgSt + '">' + cgStText + '</span></h3>' +
+            '<button type="button" class="link-btn sm" data-action="cg-edit">' + ICON.pencil + '<span>목표 ' + cgGoal + '분</span></button></div>' +
           '<div class="cg-top">' +
-            '<div class="cg-big">' + costMin + '<span>분</span></div>' +
-            '<div class="cg-goal">목표 ' + cgGoal + '분 <small>(' + fmtMinH(cgGoal) + ')</small></div>' +
+            '<div class="cg-big">' + costMin + '<span> / ' + cgGoal + '분</span></div>' +
             '<div class="cg-pct">' + cgPct + '%</div>' +
           '</div>' +
           '<div class="cg-bar" role="progressbar" aria-valuemin="0" aria-valuemax="' + cgGoal + '" aria-valuenow="' + Math.min(costMin, cgGoal) + '" aria-label="원가 사수 게이지">' +
             '<span class="cg-fill" style="width:' + cgPct + '%"></span>' +
             '<i class="cg-mark half" style="left:' + Math.round((cgHalf / cgGoal) * 100) + '%"></i>' +
-            '<i class="cg-mark goal" style="left:100%"></i>' +
           '</div>' +
-          '<div class="cg-scale"><span>0분</span><span>' + cgHalf + '분 절반</span><span>' + cgGoal + '분 완료</span></div>' +
+          '<div class="cg-scale"><span>0분</span><span>절반 ' + cgHalf + '분</span><span>목표 ' + cgGoal + '분</span></div>' +
           '<div class="cg-quick">' +
-            '<button type="button" class="q-btn minus" data-action="add-time" data-subject="cost" data-sec="-900" aria-label="원가 15분 빼기">−15</button>' +
-            '<button type="button" class="q-btn plus" data-action="add-time" data-subject="cost" data-sec="900" aria-label="원가 15분 더하기">+15분</button>' +
-            '<button type="button" class="q-btn plus" data-action="add-time" data-subject="cost" data-sec="1800" aria-label="원가 30분 더하기">+30분</button>' +
-            '<button type="button" class="q-btn plus" data-action="add-time" data-subject="cost" data-sec="3000" aria-label="원가 50분 더하기">+50분</button>' +
+            '<button type="button" class="q-btn plus" data-action="add-time" data-subject="cost" data-sec="900" aria-label="원가 15분 더하기">+15</button>' +
+            '<button type="button" class="q-btn plus" data-action="add-time" data-subject="cost" data-sec="1800" aria-label="원가 30분 더하기">+30</button>' +
+            '<button type="button" class="q-btn plus" data-action="add-time" data-subject="cost" data-sec="3000" aria-label="원가 50분 더하기">+50</button>' +
             '<button type="button" class="q-btn direct" data-action="manual-time" data-subject="cost">직접</button>' +
           '</div>' +
         '</div>';
 
-      const weakFocusList = wStatsH.danger.concat(wStatsH.caution);
-      const weakRowsT = weakFocusList.map((u) => weakRowHtml(u, true)).join('');
       const rotRows = state.rotation.map((rule) => {
         const item = rotItem(rule, k);
         const on = !!rts[rule.id];
-        return '<div class="rot-row' + (on ? ' on' : '') + '" data-subject="' + rule.subject + '" data-action="rot-toggle" data-id="' + rule.id + '" role="checkbox" aria-checked="' + on + '" tabindex="0" title="' + esc(PD.rotation.masteryNote) + '">' +
-          '<span class="checkbox sm">' + (on ? ICON.check : '') + '</span>' +
-          '<div class="rot-main">' +
-            '<div class="rot-title"><span class="task-subj" data-subject="' + rule.subject + '">' + subjectShort(rule.subject) + '</span><b>' + esc(item || '오늘 항목 없음') + '</b></div>' +
-            '<div class="rot-sub">' + esc(rule.desc) + (isSun ? ' · 주간 오답 정리' : '') + '</div>' +
-          '</div>' +
+        return '<div class="rot-big' + (on ? ' on' : '') + '" data-subject="' + rule.subject + '" data-action="rot-toggle" data-id="' + rule.id + '" role="checkbox" aria-checked="' + on + '" tabindex="0">' +
+          '<span class="checkbox">' + (on ? ICON.check : '') + '</span>' +
+          '<span class="task-subj" data-subject="' + rule.subject + '">' + subjectShort(rule.subject) + '</span>' +
+          '<span class="rot-big-text">' + esc(item || '오늘 항목 없음') + '</span>' +
           '<button type="button" class="icon-btn sm ghost" data-action="rot-edit" data-id="' + rule.id + '" aria-label="로테이션 편집">' + ICON.pencil + '</button>' +
         '</div>';
       }).join('');
-      const weakTodayHtml =
-        '<div class="card weak-today-card">' +
-          '<div class="card-head"><h3>취약 단원 <span class="weak-badge ' + (dangerN > 0 ? 'danger' : 'good') + '">위험 ' + dangerN + '개</span></h3>' +
-            '<button type="button" class="link-btn" data-action="go-plan-weak">전체 관리</button></div>' +
-          (state.rotation.length ? '<div class="rot-block"><div class="rot-head"><span class="rot-head-title">오늘의 선제 타격</span><span class="rot-head-sub">' + WD_KR[weekdayIdx(k)] + '요일 · ' + rotDone + '/' + rotTotal + ' 완료</span></div>' + rotRows + '</div>' : '') +
-          '<div class="weak-head-sub">약한 단원 <span>' + (dangerN > 0 ? '위험 ' + dangerN + '개 먼저' : '위험 없음') + '</span></div>' +
-          (weakRowsT ? '<div class="weak-list">' + weakRowsT + '</div>'
-            : '<div class="weak-clear">' + (state.weakUnits.length ? '위험·주의 단원이 없어요. 오늘은 정복한 단원만 챙기면 돼요!' : '등록된 취약 단원이 없어요 — 진도 탭에서 추가해 보세요.') + '</div>') +
+      const rotCard =
+        '<div class="card rot-card">' +
+          '<div class="card-head"><h3>오늘 선제 타격 <span class="rot-count">' + rotDone + '/' + rotTotal + '</span></h3>' +
+            '<span class="rot-head-right"><span class="rot-day">' + WD_KR[weekdayIdx(k)] + '요일</span>' +
+            '<button type="button" class="icon-btn info" data-action="rot-info" aria-label="정복 기준 보기">i</button></span></div>' +
+          (state.rotation.length ? rotRows : '<div class="empty">로테이션이 없어요</div>') +
         '</div>';
 
-      body = cgAlertHtml + costGuardHtml + weakTodayHtml;
+      const weakManage =
+        '<div class="card weak-counts">' +
+          '<button type="button" class="wc danger" data-action="go-plan-weak"><b>' + wStatsH.danger.length + '</b><span>위험</span></button>' +
+          '<button type="button" class="wc caution" data-action="go-plan-weak"><b>' + wStatsH.caution.length + '</b><span>주의</span></button>' +
+          '<button type="button" class="wc done" data-action="go-plan-weak"><b>' + wStatsH.done.length + '</b><span>정복</span></button>' +
+        '</div>' +
+        '<button type="button" class="btn-manage" data-action="go-plan-weak">취약 단원 전체 관리 (' + wTotalN + '개) <span>›</span></button>';
+
+      body = cgAlertHtml + costGuardHtml + rotCard + weakManage;
     }
 
     if (sub === 'routine') {
-      const f = ui.routineFilter;
-      const fCounts = { all: rTotal, todo: rTotal - rDone, done: rDone };
-      const filterHtml =
-        '<div class="seg seg3 routine-filter" role="group" aria-label="루틴 필터">' +
-          [['all', '전체'], ['todo', '남음'], ['done', '완료']].map((it) =>
-            '<button type="button" class="seg-btn' + (f === it[0] ? ' active' : '') + '" data-action="routine-filter" data-val="' + it[0] + '" aria-pressed="' + (f === it[0]) + '">' + it[1] + ' <small>' + fCounts[it[0]] + '</small></button>'
-          ).join('') +
+      const curBlock = ui.routineBlock || routineAutoBlock();
+      const allItems = state.routine.map((r, i) => ({ r, i, on: !!rs[r.id], b: routineBlockOf(r) }));
+      const seg =
+        '<div class="seg seg4 block-seg" role="tablist" aria-label="시간대">' +
+          ROUTINE_BLOCKS.map((b) => '<button type="button" role="tab" class="seg-btn' + (curBlock === b[0] ? ' active' : '') + '" data-action="routine-block" data-val="' + b[0] + '" aria-selected="' + (curBlock === b[0]) + '">' + b[1] + '</button>').join('') +
         '</div>';
-
-      const ni = routineNowInfo();
-      const rows = state.routine.map((r, i) => ({ r, i, on: !!rs[r.id] }))
-        .filter((x) => f === 'todo' ? !x.on : (f === 'done' ? x.on : true));
-      const routineRows = rows.length ? rows.map(({ r, i, on }) => {
-        const isNow = i === ni.hi;
-        const tag = isNow ? (ni.kind === 'now' ? '지금' : (ni.kind === 'next' ? '다음' : '')) : '';
-        return '<div class="routine-row' + (on ? ' on' : '') + (isNow ? ' is-now' : '') + '" data-kind="' + esc(r.kind) + '" data-action="routine-toggle" data-id="' + r.id + '" role="checkbox" aria-checked="' + on + '" tabindex="0">' +
-          '<span class="checkbox sm">' + (on ? ICON.check : '') + '</span>' +
-          '<span class="routine-time">' + esc(r.time) + (tag ? ' <i class="now-chip">' + tag + '</i>' : '') + '</span>' +
-          '<span class="routine-text">' + esc(r.title) + '</span>' +
-          '<button type="button" class="icon-btn sm ghost" data-action="routine-edit" data-id="' + r.id + '" aria-label="루틴 편집">' + ICON.pencil + '</button>' +
-        '</div>';
-      }).join('') : '<div class="empty">' + (f === 'todo' ? '남은 루틴이 없어요 ✓' : (f === 'done' ? '완료한 루틴이 없어요' : '루틴 항목이 없어요. "+ 추가"로 만들어 보세요.')) + '</div>';
-
-      const routineHtml =
-        '<div class="card routine-card">' +
-          '<div class="card-head"><h3>생활 루틴</h3><div class="routine-head-right"><span class="routine-count">' + rDone + '/' + rTotal + '</span><button type="button" class="link-btn" data-action="routine-add">＋ 추가</button></div></div>' +
-          '<div class="progress-bar thin"><span style="width:' + rPct + '%"></span></div>' +
-          '<div class="routine-list">' + routineRows + '</div>' +
-        '</div>';
-
       const cs = state.checklistState[k] || {};
-      const checkRows = state.checklist.length ? state.checklist.map((c) => {
-        const on = !!cs[c.id];
-        return '<div class="check-row' + (on ? ' on' : '') + '" data-action="toggle-check" data-id="' + c.id + '" role="checkbox" aria-checked="' + on + '" tabindex="0">' +
-          '<span class="checkbox">' + (on ? ICON.check : '') + '</span>' +
-          '<span class="check-text">' + esc(c.text) + '</span>' +
-          '<button type="button" class="icon-btn sm ghost" data-action="checklist-edit" data-id="' + c.id + '" aria-label="항목 편집">' + ICON.pencil + '</button>' +
+      const clDone = state.checklist.filter((c) => cs[c.id]).length;
+      const head =
+        '<div class="routine-head">' +
+          '<div class="routine-title"><b>생활 루틴</b><span>' + rDone + '/' + rTotal + '</span></div>' +
+          '<div class="routine-actions">' +
+            '<button type="button" class="btn btn-chip" data-action="checklist-open">체크 ' + clDone + '/' + state.checklist.length + '</button>' +
+            '<button type="button" class="btn btn-add" data-action="routine-add">＋ 추가</button>' +
+          '</div>' +
         '</div>';
-      }).join('') : '<div class="empty">항목이 없어요. "+ 항목 추가"로 만들어 보세요.</div>';
-      const checkHtml =
-        '<div class="card checklist-card">' +
-          '<div class="card-head"><h3>오늘의 체크리스트</h3><button type="button" class="link-btn" data-action="checklist-add">＋ 항목 추가</button></div>' +
-          '<div class="check-list">' + checkRows + '</div>' +
-        '</div>';
-
-      body = filterHtml + routineHtml + checkHtml;
+      const ni = routineNowInfo();
+      let listHtml;
+      if (curBlock === 'done') {
+        const doneItems = allItems.filter((x) => x.on);
+        listHtml = doneItems.length
+          ? '<div class="done-grid">' + doneItems.map(({ r }) =>
+              '<button type="button" class="done-tile" data-action="routine-toggle" data-id="' + r.id + '" title="' + esc(r.title) + '">' + ICON.check + '<span>' + esc(r.title) + '</span></button>'
+            ).join('') + '</div>'
+          : '<div class="card empty-card">완료한 루틴이 없어요</div>';
+      } else {
+        const rows = allItems.filter((x) => x.b === curBlock);
+        listHtml = rows.length
+          ? '<div class="card routine-card">' + rows.map(({ r, i, on }) => {
+              const isNow = i === ni.hi;
+              const tag = isNow ? (ni.kind === 'now' ? '지금' : (ni.kind === 'next' ? '다음' : '')) : '';
+              return '<div class="routine-big' + (on ? ' on' : '') + (isNow ? ' is-now' : '') + '" data-kind="' + esc(r.kind) + '" data-action="routine-toggle" data-id="' + r.id + '" role="checkbox" aria-checked="' + on + '" tabindex="0">' +
+                '<span class="checkbox">' + (on ? ICON.check : '') + '</span>' +
+                '<span class="routine-main"><span class="routine-time">' + esc(r.time) + (tag ? ' <i class="now-chip">' + tag + '</i>' : '') + '</span>' +
+                '<span class="routine-text">' + esc(r.title) + '</span></span>' +
+                '<button type="button" class="icon-btn sm ghost" data-action="routine-edit" data-id="' + r.id + '" aria-label="루틴 편집">' + ICON.pencil + '</button>' +
+              '</div>';
+            }).join('') + '</div>'
+          : '<div class="card empty-card">이 시간대 루틴이 없어요.<br>＋ 추가로 만들어 보세요.</div>';
+      }
+      body = head + seg + listHtml;
     }
 
     if (sub === 'exercise') {
-      const exRows = exD && exD.items.length ? exD.items.map((it) => {
-        const on = !!exSt[it.id];
-        return '<div class="ex-row' + (on ? ' on' : '') + '" data-action="ex-toggle" data-id="' + it.id + '" role="checkbox" aria-checked="' + on + '" tabindex="0">' +
-          '<span class="checkbox sm">' + (on ? ICON.check : '') + '</span>' +
-          '<span class="ex-text">' + esc(it.text) + '</span>' +
-          '<button type="button" class="icon-btn sm ghost" data-action="ex-edit" data-day="' + exD.day + '" data-id="' + it.id + '" aria-label="운동 동작 편집">' + ICON.pencil + '</button>' +
+      const exSub = ui.exerciseSub === 'focus' ? 'focus' : 'ex';
+      const seg =
+        '<div class="seg seg2 ex-seg" role="tablist" aria-label="운동 또는 집중">' +
+          '<button type="button" role="tab" class="seg-btn' + (exSub === 'ex' ? ' active' : '') + '" data-action="exercise-sub" data-val="ex" aria-selected="' + (exSub === 'ex') + '">오늘 운동</button>' +
+          '<button type="button" role="tab" class="seg-btn' + (exSub === 'focus' ? ' active' : '') + '" data-action="exercise-sub" data-val="focus" aria-selected="' + (exSub === 'focus') + '">폰 집중</button>' +
         '</div>';
-      }).join('') : '<div class="empty">운동 동작이 없어요. 아래 "＋ 동작 추가"로 만들어 보세요.</div>';
-      const exMeta = (PD.exerciseInfo && PD.exerciseInfo.equipment) || '';
-      const exerciseHtml =
-        '<div class="card exercise-card">' +
-          '<div class="card-head"><h3>오늘의 운동 <span class="ex-day-badge">' + WD_KR[weekdayIdx(k)] + ' · ' + esc(exD ? exD.title : '') + '</span></h3>' +
-            '<button type="button" class="link-btn" data-action="ex-day-edit" data-day="' + (exD ? exD.day : 0) + '">분류 편집</button></div>' +
-          '<div class="ex-tip">' + esc(PD.exerciseInfo.safetyTip) + '</div>' +
-          (exMeta ? '<div class="ex-equip">준비: ' + esc(exMeta) + '</div>' : '') +
-          '<div class="ex-list">' + exRows + '</div>' +
-          '<div class="ex-foot"><span class="routine-count">' + exDone + '/' + exTotal + ' 완료</span><button type="button" class="link-btn" data-action="ex-add" data-day="' + (exD ? exD.day : 0) + '">＋ 동작 추가</button></div>' +
-        '</div>';
-
-      const dist = Math.max(0, Math.round(num(foc.distractions, 0)));
-      const kept = !!foc.kept;
-      const focusAppsHtml = state.focusApps.length ? state.focusApps.map((a) => '<span class="allow-chip">' + esc(a.text) + '</span>').join('') : '<span class="empty-inline">허용 앱이 없어요</span>';
-      const schedHtml = '<div class="focus-sched">' + PD.focus.schedule.map((b) => '<div class="fs-slot"><span>' + esc(b.label) + '</span><b>' + esc(b.time) + '</b></div>').join('') + '</div>';
-      const focusStrip =
-        '<div class="focus-strip' + (focusOn ? ' on' : '') + '">' +
-          '<button type="button" class="focus-toggle" data-action="focus-toggle" role="switch" aria-checked="' + focusOn + '">' +
-            '<span class="focus-emoji">' + ICON.phoneOff + '</span>' +
-            '<span class="focus-label"><b>집중 모드 체크</b><small>딴짓 금지 · 딴짓 1회마다 −1/+1</small></span>' +
-            '<span class="switch' + (focusOn ? ' on' : '') + '"><i></i></span>' +
-          '</button>' +
-        '</div>';
-      const focusHtml =
-        '<div class="card focus-card">' +
-          '<div class="card-head"><h3>폰 집중 모드</h3><button type="button" class="link-btn" data-action="focus-guide">설정 방법</button></div>' +
-          focusStrip +
-          '<div class="focus-status">' +
-            '<div class="fs-left"><div class="fs-label">오늘 딴짓</div><div class="fs-num">' + dist + '<span>회</span></div></div>' +
-            '<div class="fs-dist-btns">' +
-              '<button type="button" class="q-btn minus" data-action="focus-distraction" data-delta="-1"' + (dist <= 0 ? ' disabled' : '') + ' aria-label="딴짓 횟수 빼기">−1</button>' +
-              '<button type="button" class="q-btn plus" data-action="focus-distraction" data-delta="1" aria-label="딴짓 횟수 더하기">＋1</button>' +
+      let inner = '';
+      if (exSub === 'ex') {
+        const exRows = exD && exD.items.length ? exD.items.map((it) => {
+          const on = !!exSt[it.id];
+          return '<div class="ex-big' + (on ? ' on' : '') + '" data-action="ex-toggle" data-id="' + it.id + '" role="checkbox" aria-checked="' + on + '" tabindex="0">' +
+            '<span class="checkbox">' + (on ? ICON.check : '') + '</span>' +
+            '<span class="ex-text">' + esc(it.text) + '</span>' +
+            '<button type="button" class="icon-btn sm ghost" data-action="ex-edit" data-day="' + exD.day + '" data-id="' + it.id + '" aria-label="운동 동작 편집">' + ICON.pencil + '</button>' +
+          '</div>';
+        }).join('') : '<div class="empty">운동 동작이 없어요. 아래 "＋ 동작 추가"로 만들어 보세요.</div>';
+        const exMeta = (PD.exerciseInfo && PD.exerciseInfo.equipment) || '';
+        inner =
+          '<div class="card exercise-card">' +
+            '<div class="card-head"><h3>오늘의 운동 <span class="ex-day-badge">' + WD_KR[weekdayIdx(k)] + ' · ' + esc(exD ? exD.title : '') + '</span></h3>' +
+              '<button type="button" class="link-btn sm" data-action="ex-day-edit" data-day="' + (exD ? exD.day : 0) + '">분류 편집</button></div>' +
+            '<div class="ex-tip">' + esc(PD.exerciseInfo.safetyTip) + '</div>' +
+            (exMeta ? '<div class="ex-equip">준비: ' + esc(exMeta) + '</div>' : '') +
+            '<div class="ex-list">' + exRows + '</div>' +
+            '<div class="ex-foot"><span class="routine-count">' + exDone + '/' + exTotal + ' 완료</span><button type="button" class="link-btn" data-action="ex-add" data-day="' + (exD ? exD.day : 0) + '">＋ 동작 추가</button></div>' +
+          '</div>';
+      } else {
+        const dist = Math.max(0, Math.round(num(foc.distractions, 0)));
+        const kept = !!foc.kept;
+        const focusAppsHtml = state.focusApps.length ? state.focusApps.map((a) => '<span class="allow-chip">' + esc(a.text) + '</span>').join('') : '<span class="empty-inline">허용 앱이 없어요</span>';
+        const schedHtml = '<div class="focus-sched">' + PD.focus.schedule.map((b) => '<span class="fs-chip"><span>' + esc(b.label) + '</span><b>' + esc(b.time) + '</b></span>').join('') + '</div>';
+        inner =
+          '<div class="card focus-card">' +
+            '<div class="card-head"><h3>폰 집중 모드</h3><button type="button" class="link-btn sm" data-action="focus-guide">설정 방법</button></div>' +
+            '<button type="button" class="focus-toggle' + (focusOn ? ' on' : '') + '" data-action="focus-toggle" role="switch" aria-checked="' + focusOn + '">' +
+              '<span class="focus-emoji">' + ICON.phoneOff + '</span>' +
+              '<span class="focus-label"><b>집중 모드 체크</b><small>음악·GPT·이 앱 외 딴짓 금지</small></span>' +
+              '<span class="switch' + (focusOn ? ' on' : '') + '"><i></i></span>' +
+            '</button>' +
+            '<div class="focus-status">' +
+              '<div class="fs-left"><div class="fs-label">오늘 딴짓</div><div class="fs-num">' + dist + '<span>회</span></div></div>' +
+              '<div class="fs-dist-btns">' +
+                '<button type="button" class="q-btn minus big" data-action="focus-distraction" data-delta="-1"' + (dist <= 0 ? ' disabled' : '') + ' aria-label="딴짓 횟수 빼기">−1</button>' +
+                '<button type="button" class="q-btn plus big" data-action="focus-distraction" data-delta="1" aria-label="딴짓 횟수 더하기">+1</button>' +
+              '</div>' +
+              '<button type="button" class="kept-btn' + (kept ? ' on' : '') + '" data-action="focus-kept" aria-pressed="' + kept + '">' + (kept ? '✓ 집중 지킴' : '집중 지킴') + '</button>' +
             '</div>' +
-            '<button type="button" class="kept-btn' + (kept ? ' on' : '') + '" data-action="focus-kept" aria-pressed="' + kept + '">' + (kept ? '✅ 집중 지킴' : '집중 지킴') + '</button>' +
-          '</div>' +
-          '<div class="allow-head"><span>허용 앱</span><button type="button" class="link-btn sm" data-action="focus-apps-edit">편집</button></div>' +
-          '<div class="allow-chips">' + focusAppsHtml + '</div>' +
-          '<div class="allow-head"><span>차단 시간표 (월~토)</span></div>' +
-          schedHtml +
-          '<button type="button" class="btn btn-soft focus-guide-btn" data-action="focus-guide">' + ICON.phoneOff + '<span>디지털 웰빙 설정 방법</span></button>' +
-        '</div>';
-
-      body = exerciseHtml + focusHtml;
+            '<div class="focus-section-head"><span>허용 앱</span><button type="button" class="link-btn sm" data-action="focus-apps-edit">편집</button></div>' +
+            '<div class="allow-chips">' + focusAppsHtml + '</div>' +
+            '<div class="focus-section-head"><span>차단 시간표</span></div>' +
+            schedHtml +
+          '</div>';
+      }
+      body = seg + inner;
     }
 
     const el = $('#tab-today');
@@ -934,13 +931,8 @@
     const totalWeeks = state.weeks.length || 25;
     const sub = ui.planSub;
 
-    if (ui.openWeeks === null) {
-      ui.openWeeks = new Set();
-      ui.openWeeks.add(cw >= 1 && cw <= 25 ? cw : (state.weeks.length ? state.weeks[0].num : 1));
-    }
-
     const subnav = subnavHtml([
-      { scope: 'plan', val: 'books', label: '교재·로드맵', active: sub === 'books' },
+      { scope: 'plan', val: 'books', label: '교재', active: sub === 'books' },
       { scope: 'plan', val: 'weak', label: '취약 단원', active: sub === 'weak', badge: wStats.danger.length ? String(wStats.danger.length) : '✓', tone: wStats.danger.length ? 'bad' : 'good' },
       { scope: 'plan', val: 'weeks', label: '25주차', active: sub === 'weeks', badge: doneWeeks + '/' + totalWeeks }
     ]);
@@ -1053,64 +1045,38 @@
         '<div class="weak-tip">단원 옆 버튼을 누를 때마다 <b>위험 → 주의 → 정복</b> · 최근 복습일이 오늘로 기록돼요.</div>' +
         weakCards;
     } else {
+      /* 25주차 — 범위 버튼(1~6 / 7~14 / 15~25) + 버튼형 주차 목록 → 탭하면 주차 체크 바텀시트 */
       const cwText = cw >= 1 && cw <= 25 ? '이번 주 ' + cw + '주차' : (cw < 1 ? '개강 전' : '25주 종료');
-      const weekCards = state.weeks.map((w) => {
-        const ws = state.weekState[w.num] || {};
+      const ranges = [['1-6', '1~6주'], ['7-14', '7~14주'], ['15-25', '15~25주']];
+      let rng = ui.weeksRange;
+      if (!rng) rng = (cw >= 1 && cw <= 6) ? '1-6' : (cw >= 7 && cw <= 14 ? '7-14' : '15-25');
+      const ab = rng.split('-').map(Number);
+      const rangeSeg =
+        '<div class="seg seg3 week-range" role="tablist" aria-label="주차 범위">' +
+          ranges.map((r) => '<button type="button" role="tab" class="seg-btn' + (rng === r[0] ? ' active' : '') + '" data-action="weeks-range" data-val="' + r[0] + '" aria-selected="' + (rng === r[0]) + '">' + r[1] + '</button>').join('') +
+        '</div>';
+      const sumHtml =
+        '<div class="card weeks-bar">' +
+          '<div class="wb-frac"><b>' + doneWeeks + '</b><span> / ' + totalWeeks + '주 완료</span><i>' + esc(cwText) + '</i></div>' +
+          '<div class="wb-actions">' +
+            (cw >= 1 && cw <= 25 && state.weeks.some((w) => w.num === cw) ? '<button type="button" class="btn btn-chip" data-action="week-jump">이번 주</button>' : '') +
+            '<button type="button" class="btn btn-add" data-action="week-add">＋ 주차</button>' +
+          '</div>' +
+        '</div>';
+      const list = state.weeks.filter((w) => w.num >= ab[0] && w.num <= ab[1]).sort((a, b) => a.num - b.num);
+      const tiles = list.length ? list.map((w) => {
         const done = weekTasksDone(w);
         const all = w.tasks.length;
         const complete = weekComplete(w);
         const isCur = w.num === cw;
-        const open = ui.openWeeks.has(w.num);
-        const tasksHtml = w.tasks.length ? w.tasks.map((t) => {
-          const on = !!ws[t.id];
-          return '<div class="task-row' + (on ? ' on' : '') + '" data-action="week-task-toggle" data-num="' + w.num + '" data-tid="' + t.id + '" role="checkbox" aria-checked="' + on + '" tabindex="0">' +
-            '<span class="checkbox sm">' + (on ? ICON.check : '') + '</span>' +
-            '<span class="task-subj" data-subject="' + (t.subject === 'all' ? 'all' : t.subject) + '">' + (t.subject === 'all' ? '전과목' : subjectShort(t.subject)) + '</span>' +
-            '<span class="task-text">' + esc(t.text) + '</span>' +
-            '<button type="button" class="icon-btn sm ghost" data-action="week-task-edit" data-num="' + w.num + '" data-tid="' + t.id + '" aria-label="항목 편집">' + ICON.pencil + '</button>' +
-          '</div>';
-        }).join('') : '<div class="empty">항목이 없어요. 아래 "＋ 항목 추가"로 세부 목표를 넣어 보세요.</div>';
-
-        return '<div class="week-card' + (isCur ? ' current' : '') + (complete ? ' complete' : '') + '" data-week="' + w.num + '" id="week-' + w.num + '">' +
-          '<div class="week-head" data-action="week-toggle" data-num="' + w.num + '" role="button" aria-expanded="' + open + '" tabindex="0">' +
-            '<span class="week-badge">' + w.num + '주차</span>' +
-            '<span class="week-date">' + esc(w.dateText || '') + '</span>' +
-            (isCur ? '<span class="week-now">이번 주</span>' : '') +
-            '<span class="week-progress' + (complete ? ' done' : '') + '">' + (complete ? '✓ ' : '') + done + '/' + all + '</span>' +
-            '<button type="button" class="icon-btn sm ghost" data-action="week-edit" data-num="' + w.num + '" aria-label="주차 편집">' + ICON.pencil + '</button>' +
-            '<span class="chev' + (open ? ' open' : '') + '">' + ICON.chevron + '</span>' +
-          '</div>' +
-          (open ? '<div class="week-body">' +
-            '<div class="week-tasks">' + tasksHtml + '</div>' +
-            (w.note ? '<div class="week-note">' + esc(w.note) + '</div>' : '') +
-            '<div class="week-actions">' +
-              '<button type="button" class="link-btn" data-action="week-task-add" data-num="' + w.num + '">＋ 항목 추가</button>' +
-              '<button type="button" class="link-btn" data-action="week-edit" data-num="' + w.num + '">주차 편집(날짜·메모)</button>' +
-            '</div>' +
-          '</div>' : '') +
-        '</div>';
-      }).join('');
-
-      let activeRange = '';
-      if (cw >= 1 && cw <= 6) activeRange = '1-6';
-      else if (cw >= 7 && cw <= 14) activeRange = '7-14';
-      else if (cw >= 15 && cw <= 25) activeRange = '15-25';
-      const jumpRanges = [['cur', '현재'], ['1-6', '1~6주'], ['7-14', '7~14주'], ['15-25', '15~25주']];
-      const weekJumpHtml =
-        '<div class="seg seg4 week-jump" role="group" aria-label="주차 빠른 이동">' +
-          jumpRanges.map((r) => '<button type="button" class="seg-btn' + (r[0] === 'cur' ? ' cur' : (r[0] === activeRange ? ' active' : '')) + '" data-action="week-jump-range" data-range="' + r[0] + '">' + r[1] + '</button>').join('') +
-        '</div>';
-
-      const weeksHtml =
-        '<div class="card weeks-summary">' +
-          '<div class="ws-top"><div><div class="ws-label">완료한 주차 · ' + esc(cwText) + '</div><div class="ws-big">' + doneWeeks + '<span> / ' + totalWeeks + '주</span></div></div>' +
-            '<div class="ws-actions">' + (cw >= 1 && cw <= 25 && state.weeks.some((w) => w.num === cw) ? '<button type="button" class="btn btn-soft btn-sm" data-action="week-jump">이번 주차로</button>' : '') +
-            '<button type="button" class="btn btn-soft btn-sm" data-action="week-add">＋ 주차 추가</button></div></div>' +
-          '<div class="progress-bar"><span style="width:' + (totalWeeks ? Math.round((doneWeeks / totalWeeks) * 100) : 0) + '%"></span></div>' +
-        '</div>' +
-        '<div class="week-list">' + (weekCards || '<div class="card empty">주차가 없어요. "＋ 주차 추가"로 만들어 보세요.</div>') + '</div>';
-
-      body = weekJumpHtml + weeksHtml;
+        return '<button type="button" class="week-tile' + (isCur ? ' current' : '') + (complete ? ' complete' : '') + '" data-action="week-open" data-num="' + w.num + '">' +
+          '<span class="wt-top"><b>' + w.num + '주차</b>' + (isCur ? '<i class="wt-now">이번 주</i>' : '') +
+            '<span class="wt-prog' + (complete ? ' done' : '') + '">' + (complete ? '✓ ' : '') + done + '/' + all + '</span></span>' +
+          '<span class="wt-date">' + esc(w.dateText || '') + '</span>' +
+          '<span class="wt-bar"><span style="width:' + (all ? Math.round((done / all) * 100) : 0) + '%"></span></span>' +
+        '</button>';
+      }).join('') : '<div class="card empty">이 범위에 주차가 없어요. "＋ 주차"로 추가하세요.</div>';
+      body = rangeSeg + sumHtml + '<div class="week-grid">' + tiles + '</div>';
     }
 
     $('#tab-plan').innerHTML = subnav + body;
@@ -1770,7 +1736,45 @@
     openSheet({ kind: 'book', bookId: book ? book.id : null, subjectId: book ? book.subject : subjectId, title: isEdit ? '교재 편집' : '교재 추가', html });
   }
 
-  function openWeekSheet(num) {
+  function weekSheetBody(num) {
+    const w = state.weeks.find((x) => x.num === num);
+    if (!w) return '<div class="empty">주차가 없어요</div>';
+    const ws = state.weekState[w.num] || {};
+    const done = weekTasksDone(w);
+    const all = w.tasks.length;
+    const cw = currentWeekNum(todayKey());
+    const rows = w.tasks.length ? w.tasks.map((t) => {
+      const on = !!ws[t.id];
+      return '<div class="task-row big' + (on ? ' on' : '') + '" data-action="week-task-toggle" data-num="' + w.num + '" data-tid="' + t.id + '" role="checkbox" aria-checked="' + on + '" tabindex="0">' +
+        '<span class="checkbox">' + (on ? ICON.check : '') + '</span>' +
+        '<span class="task-subj" data-subject="' + (t.subject === 'all' ? 'all' : t.subject) + '">' + (t.subject === 'all' ? '전과목' : subjectShort(t.subject)) + '</span>' +
+        '<span class="task-text">' + esc(t.text) + '</span>' +
+        '<button type="button" class="icon-btn sm ghost" data-action="week-task-edit" data-num="' + w.num + '" data-tid="' + t.id + '" data-return="1" aria-label="항목 편집">' + ICON.pencil + '</button>' +
+      '</div>';
+    }).join('') : '<div class="empty">항목이 없어요. 아래 "＋ 항목 추가"로 넣어 보세요.</div>';
+    return '<div class="wk-sheet">' +
+      '<div class="wk-meta"><span class="wk-date">' + esc(w.dateText || '') + '</span>' + (w.num === cw ? '<span class="week-now">이번 주</span>' : '') + '<b class="wk-prog">' + done + ' / ' + all + '</b></div>' +
+      '<div class="progress-bar"><span style="width:' + (all ? Math.round((done / all) * 100) : 0) + '%"></span></div>' +
+      (w.note ? '<div class="week-note">' + esc(w.note) + '</div>' : '') +
+      '<div class="week-tasks">' + rows + '</div>' +
+      '<div class="wk-sheet-actions">' +
+        '<button type="button" class="btn btn-soft" data-action="week-task-add" data-num="' + w.num + '" data-return="1">＋ 항목 추가</button>' +
+        '<button type="button" class="btn btn-soft" data-action="week-edit" data-num="' + w.num + '" data-return="1">주차 편집</button>' +
+      '</div>' +
+    '</div>';
+  }
+  function openWeekCheckSheet(num) {
+    if (!state.weeks.some((x) => x.num === num)) return;
+    openSheet({ kind: 'weekCheck', num, title: num + '주차 체크', html: weekSheetBody(num) });
+  }
+  function refreshWeekCheckSheet(num) {
+    if (ui.sheet && ui.sheet.kind === 'weekCheck' && ui.sheet.num === num) {
+      const sb = $('#sheetBody');
+      if (sb) sb.innerHTML = weekSheetBody(num);
+    }
+  }
+
+  function openWeekSheet(num, returnWeek) {
     const w = num ? state.weeks.find((x) => x.num === num) : null;
     const maxNum = state.weeks.reduce((m, x) => Math.max(m, x.num), 0);
     const html = sheetForm(
@@ -1779,10 +1783,10 @@
       '<label class="field"><span>주차 메모 (선택)</span><input name="note" type="text" value="' + esc(w ? (w.note || '') : '') + '" placeholder="예: ★ 5월 GS 여부 최종 판정 주간" maxlength="100"></label>',
       { submit: w ? '수정 저장' : '주차 추가', deleteLabel: w ? '주차 삭제' : null }
     );
-    openSheet({ kind: 'week', num: w ? w.num : null, title: w ? w.num + '주차 편집' : '주차 추가', html });
+    openSheet({ kind: 'week', num: w ? w.num : null, title: w ? w.num + '주차 편집' : '주차 추가', html, returnWeek: returnWeek || null });
   }
 
-  function openWeekTaskSheet(num, tid) {
+  function openWeekTaskSheet(num, tid, returnWeek) {
     const w = state.weeks.find((x) => x.num === num);
     if (!w) return;
     const task = tid ? w.tasks.find((t) => t.id === tid) : null;
@@ -1793,14 +1797,47 @@
       '<label class="field"><span>세부 목표</span><textarea name="text" rows="3" required maxlength="160">' + esc(task ? task.text : '') + '</textarea></label>',
       { submit: task ? '수정 저장' : '항목 추가', deleteLabel: task ? '항목 삭제' : null }
     );
-    openSheet({ kind: 'weekTask', num, tid: tid || null, title: task ? num + '주차 항목 편집' : num + '주차 항목 추가', html });
+    openSheet({ kind: 'weekTask', num, tid: tid || null, title: task ? num + '주차 항목 편집' : num + '주차 항목 추가', html, returnWeek: returnWeek || null });
   }
 
-  function openChecklistSheet(id) {
+  function checklistListBody() {
+    const k = todayKey();
+    const cs = state.checklistState[k] || {};
+    const rows = state.checklist.length ? state.checklist.map((c) => {
+      const on = !!cs[c.id];
+      return '<div class="check-row big' + (on ? ' on' : '') + '" data-action="toggle-check" data-id="' + c.id + '" role="checkbox" aria-checked="' + on + '" tabindex="0">' +
+        '<span class="checkbox">' + (on ? ICON.check : '') + '</span>' +
+        '<span class="check-text">' + esc(c.text) + '</span>' +
+        '<button type="button" class="icon-btn sm ghost" data-action="checklist-edit" data-id="' + c.id + '" aria-label="항목 편집">' + ICON.pencil + '</button>' +
+      '</div>';
+    }).join('') : '<div class="empty">항목이 없어요. "＋ 항목 추가"로 만들어 보세요.</div>';
+    return '<div class="check-list">' + rows + '</div>' +
+      '<div class="wk-sheet-actions single"><button type="button" class="btn btn-primary" data-action="checklist-add">＋ 항목 추가</button></div>';
+  }
+  function openChecklistListSheet() {
+    openSheet({ kind: 'checklistList', title: '오늘의 체크리스트', html: checklistListBody() });
+  }
+  function openRotInfoSheet() {
+    const rulesHtml = state.rotation.map((r) => '<div class="guide-row"><span><span class="task-subj" data-subject="' + r.subject + '">' + subjectShort(r.subject) + '</span> ' + esc(r.desc || '') + '</span><b>' + esc(rotItem(r, todayKey()) || '-') + '</b></div>').join('');
+    const html =
+      '<div class="guide-body">' +
+        '<div class="guide-note big">' + esc(PD.rotation.masteryNote) + '</div>' +
+        (rulesHtml ? '<div class="guide-sched">' + rulesHtml + '</div>' : '') +
+        '<ol class="guide-steps">' +
+          '<li>매일 첫 <b>25~30분</b>은 취약 단원부터 깨는 선제 타격 시간이에요.</li>' +
+          '<li>요일마다 돌아가며 취약 단원 <b>1~2문제</b>를 풀어요.</li>' +
+          '<li>완료하면 왼쪽 체크박스를 눌러 오늘 기록해요.</li>' +
+          '<li>단원·요일은 오른쪽 <b>✎</b> 버튼으로 편집할 수 있어요.</li>' +
+        '</ol>' +
+      '</div>' +
+      '<div class="sheet-actions single"><button type="button" class="btn btn-primary" data-action="sheet-cancel">확인</button></div>';
+    openSheet({ kind: 'rotInfo', title: '오늘의 선제 타격 기준', html });
+  }
+  function openChecklistSheet(id, returnList) {
     const item = id ? state.checklist.find((c) => c.id === id) : null;
     const html = sheetForm('<label class="field"><span>체크리스트 항목</span><input name="text" type="text" value="' + esc(item ? item.text : '') + '" placeholder="예: 하끝 인출 (말로/백지)" required maxlength="80"></label>',
       { submit: item ? '수정 저장' : '항목 추가', deleteLabel: item ? '항목 삭제' : null });
-    openSheet({ kind: 'checklist', id: item ? item.id : null, title: item ? '체크리스트 편집' : '체크리스트 항목 추가', html });
+    openSheet({ kind: 'checklist', id: item ? item.id : null, title: item ? '체크리스트 편집' : '체크리스트 항목 추가', html, returnList: !!returnList });
   }
 
   function openPrincipleSheet(id) {
@@ -2044,7 +2081,7 @@
         state.weeks.push({ num: n, dateText, note: fv(fd, 'note'), tasks: [] });
         state.weeks.sort((a, b) => a.num - b.num);
       }
-      save(); closeSheet(); renderActiveTab(); toast('주차를 저장했어요'); return;
+      save(); closeSheet(); renderActiveTab(); if (config.returnWeek) openWeekCheckSheet(config.returnWeek); toast('주차를 저장했어요'); return;
     }
     if (kind === 'weekTask') {
       const text = fv(fd, 'text');
@@ -2059,14 +2096,14 @@
         w.tasks.push({ id: uid('wt'), subject, text });
         if (!state.weekState[w.num]) state.weekState[w.num] = {};
       }
-      save(); closeSheet(); renderActiveTab(); toast('항목을 저장했어요'); return;
+      save(); closeSheet(); renderActiveTab(); if (config.returnWeek) openWeekCheckSheet(config.returnWeek); toast('항목을 저장했어요'); return;
     }
     if (kind === 'checklist') {
       const text = fv(fd, 'text');
       if (!text) return toast('항목 내용을 넣어 주세요');
       if (config.id) { const c = state.checklist.find((x) => x.id === config.id); if (c) c.text = text; }
       else state.checklist.push({ id: uid('cl'), text });
-      save(); closeSheet(); renderActiveTab(); toast('체크리스트를 저장했어요'); return;
+      save(); closeSheet(); renderActiveTab(); if (config.returnList) openChecklistListSheet(); toast('체크리스트를 저장했어요'); return;
     }
     if (kind === 'principle') {
       const text = fv(fd, 'text');
@@ -2217,7 +2254,10 @@
       state.exams = state.exams.filter((x) => x.id !== config.examId);
       markRemoved(config.examId);
     } else return;
-    save(); closeSheet(); renderActiveTab(); toast('삭제했어요');
+    save(); closeSheet(); renderActiveTab();
+    if (config.returnWeek) openWeekCheckSheet(config.returnWeek);
+    if (config.returnList && kind === 'checklist') openChecklistListSheet();
+    toast('삭제했어요');
   }
 
   /* ------------------------------------------------------------- actions */
@@ -2239,27 +2279,25 @@
         renderToday();
         break;
       }
-      case 'week-jump-range': {
-        const r = el.dataset.range || 'cur';
-        const cw = currentWeekNum(k);
-        let num = null;
-        if (r === 'cur') {
-          if (cw >= 1 && cw <= 25 && state.weeks.some((w) => w.num === cw)) num = cw;
-          else if (state.weeks.length) num = state.weeks[0].num;
-        } else {
-          const ab = r.split('-').map(Number);
-          const w = state.weeks.find((x) => x.num >= ab[0] && x.num <= ab[1]);
-          if (w) num = w.num;
-        }
-        if (num == null) { toast('해당 주차가 없어요'); break; }
-        ui.openWeeks.add(num);
+      case 'weeks-range': {
+        ui.weeksRange = ['1-6', '7-14', '15-25'].indexOf(el.dataset.val) !== -1 ? el.dataset.val : '1-6';
         renderPlan();
-        setTimeout(() => {
-          const target = document.getElementById('week-' + num);
-          if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        }, 30);
+        window.scrollTo(0, 0);
         break;
       }
+      case 'week-open': openWeekCheckSheet(+el.dataset.num); break;
+      case 'routine-block': {
+        ui.routineBlock = ['am', 'pm', 'eve', 'done'].indexOf(el.dataset.val) !== -1 ? el.dataset.val : null;
+        renderToday();
+        break;
+      }
+      case 'exercise-sub': {
+        ui.exerciseSub = el.dataset.val === 'focus' ? 'focus' : 'ex';
+        renderToday();
+        break;
+      }
+      case 'rot-info': openRotInfoSheet(); break;
+      case 'checklist-open': openChecklistListSheet(); break;
       case 'subject-time-sheet': openSubjectTimeSheet(); break;
       case 'timer-select': selectTimerSubject(el.dataset.subject); break;
       case 'timer-toggle': toggleTimer(); break;
@@ -2280,10 +2318,11 @@
         if (state.checklistState[k][id]) delete state.checklistState[k][id];
         else state.checklistState[k][id] = true;
         save(); renderToday();
+        if (ui.sheet && ui.sheet.kind === 'checklistList') { const sb = $('#sheetBody'); if (sb) sb.innerHTML = checklistListBody(); }
         break;
       }
-      case 'checklist-edit': openChecklistSheet(el.dataset.id); break;
-      case 'checklist-add': openChecklistSheet(null); break;
+      case 'checklist-edit': openChecklistSheet(el.dataset.id, ui.sheet && ui.sheet.kind === 'checklistList'); break;
+      case 'checklist-add': openChecklistSheet(null, ui.sheet && ui.sheet.kind === 'checklistList'); break;
       case 'book-edit': { const b = state.books.find((x) => x.id === el.dataset.id); if (b) openBookSheet(b); break; }
       case 'book-add': openBookSheet(null, el.dataset.subject); break;
       case 'book-step': {
@@ -2303,32 +2342,24 @@
         toast(state.gsAdded ? '조건부 GS를 추가함으로 표시했어요' : '조건부 GS를 진도에서 제외했어요');
         break;
       }
-      case 'week-toggle': {
-        const n = +el.dataset.num;
-        if (ui.openWeeks.has(n)) ui.openWeeks.delete(n); else ui.openWeeks.add(n);
-        renderPlan();
-        break;
-      }
       case 'week-jump': {
         const cw = currentWeekNum(k);
         if (cw >= 1 && cw <= 25) {
-          ui.openWeeks.add(cw); renderPlan();
-          setTimeout(() => {
-            const target = document.getElementById('week-' + cw);
-            if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-          }, 30);
-        }
+          ui.weeksRange = cw <= 6 ? '1-6' : (cw <= 14 ? '7-14' : '15-25');
+          renderPlan();
+          toast(cw + '주차로 이동했어요');
+        } else toast('이번 주차가 없어요');
         break;
       }
-      case 'week-edit': openWeekSheet(+el.dataset.num); break;
+      case 'week-edit': openWeekSheet(+el.dataset.num, el.dataset.return === '1' ? +el.dataset.num : null); break;
       case 'week-add': openWeekSheet(null); break;
-      case 'week-task-add': openWeekTaskSheet(+el.dataset.num, null); break;
-      case 'week-task-edit': openWeekTaskSheet(+el.dataset.num, el.dataset.tid); break;
+      case 'week-task-add': openWeekTaskSheet(+el.dataset.num, null, el.dataset.return === '1' ? +el.dataset.num : null); break;
+      case 'week-task-edit': openWeekTaskSheet(+el.dataset.num, el.dataset.tid, el.dataset.return === '1' ? +el.dataset.num : null); break;
       case 'week-task-toggle': {
         const n = +el.dataset.num; const tid = el.dataset.tid;
         if (!state.weekState[n]) state.weekState[n] = {};
         if (state.weekState[n][tid]) delete state.weekState[n][tid]; else state.weekState[n][tid] = true;
-        save(); renderPlan();
+        save(); renderPlan(); refreshWeekCheckSheet(n);
         break;
       }
       case 'exam-filter-subject': ui.examSubject = el.dataset.val; renderExam(); break;
@@ -2612,8 +2643,9 @@
     const theme = state.settings.theme;
     state = defaultState();
     state.settings.theme = theme;
-    ui.openWeeks = null; ui.examSubject = 'all'; ui.examGrade = 'all'; ui.chartMode = '7d';
+    ui.examSubject = 'all'; ui.examGrade = 'all'; ui.chartMode = '7d';
     ui.todaySub = 'summary'; ui.planSub = 'books'; ui.statsSub = 'core'; ui.routineFilter = 'all';
+    ui.routineBlock = null; ui.exerciseSub = 'ex'; ui.weeksRange = null;
     save(); renderActiveTab(); updateMiniTimer();
     toast('처음 상태로 초기화했어요');
   }
@@ -2629,7 +2661,7 @@
         : '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>';
     }
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', dark ? '#12101e' : '#f6f4fb');
+    if (meta) meta.setAttribute('content', dark ? '#0D1117' : '#F2F4F6');
   }
 
   /* ----------------------------------------------------- service worker */

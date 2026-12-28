@@ -10,7 +10,7 @@
    ========================================================================= */
 window.PLAN_DATA = {
   revision: 1,
-  appVersion: '1.1.0',
+  appVersion: '1.2.0',
   appName: 'CPA 2차 6개월 공부 점검',
   shortName: 'CPA 6M',
 
