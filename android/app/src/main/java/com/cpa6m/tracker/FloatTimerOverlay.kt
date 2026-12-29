@@ -17,10 +17,12 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 /**
- * 다른 앱(인강·PDF 등) 위에 작게 떠 있는 알약형 미니 스톱워치 버튼.
- *  · 알약(과목·시간)을 짧게 누르면 시작/일시정지/재개 토글
- *  · [일시정지|재개|시작] 버튼 = 같은 토글, [종료] = 오늘 기록에 저장, [앱] = CPA 6M 앱 열기
- *  · 몸통을 끌면 위치 이동 (AppPrefs 에 저장)
+ * 다른 앱(인강·PDF 등) 위에 크게 떠 있는 미니 스톱워치 카드 (v1.0.4: 2줄 카드로 확대).
+ *  · 상단 줄: 상태 점 + 과목명(왼쪽) · 큰 타이머 숫자(오른쪽)
+ *  · 하단 줄: [일시정지|재개|시작] · [종료] · [앱] 큼직한 버튼 3개
+ *  · [일시정지|재개|시작] 버튼 = 토글, [종료] = 오늘 기록에 저장, [앱] = CPA 6M 앱 열기
+ *  · 상단 줄(점·과목·시간)을 짧게 누르면 토글, 끌면 위치 이동 (AppPrefs 에 저장)
+ *  · 카드 폭은 화면 폭의 90% (최대 420dp)
  *  · SYSTEM_ALERT_WINDOW 권한이 있을 때만 표시된다
  */
 class FloatTimerOverlay(
@@ -39,6 +41,7 @@ class FloatTimerOverlay(
     private var timeView: TextView? = null
     private var toggleView: TextView? = null
     private var stopView: TextView? = null
+    private var openView: TextView? = null
     private var shown = false
     private var lastSig = ""
 
@@ -67,67 +70,115 @@ class FloatTimerOverlay(
     @SuppressLint("ClickableViewAccessibility")
     private fun addView() {
         if (root != null) return
-        val pill = LinearLayout(ctx).apply {
+        val dm = ctx.resources.displayMetrics
+        // 화면 폭의 90% (최대 420dp) — 360dp 기기에서도 좌우 여백을 남기고 꽉 차게 보인다
+        val cardW = (dm.widthPixels * 0.90f).toInt().coerceAtMost(dp(420))
+
+        val card = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = roundBg(0xF01B1E2A.toInt(), 28, 0x55FFFFFF)
+            elevation = dp(10).toFloat()
+        }
+
+        // ── 상단 줄: ● 과목 ........................ 큰 시간 ──
+        val topRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), dp(6), dp(6), dp(6))
-            background = roundBg(0xF01B1E2A.toInt(), 26, 0x55FFFFFF)
-            elevation = dp(8).toFloat()
         }
 
         dot = View(ctx)
-        val dotSize = dp(8)
-        pill.addView(dot, LinearLayout.LayoutParams(dotSize, dotSize).apply { rightMargin = dp(6) })
+        val dotSize = dp(12)
+        topRow.addView(dot, LinearLayout.LayoutParams(dotSize, dotSize).apply { rightMargin = dp(10) })
 
         subjView = TextView(ctx).apply {
-            textSize = 12f
+            textSize = 18f
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.WHITE)
+            includeFontPadding = false
         }
-        pill.addView(subjView)
+        topRow.addView(subjView)
+
+        topRow.addView(View(ctx), LinearLayout.LayoutParams(0, dp(1), 1f))
 
         timeView = TextView(ctx).apply {
-            textSize = 13f
+            textSize = 26f
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            setPadding(dp(6), 0, dp(8), 0)
+            setPadding(dp(8), 0, 0, 0)
             fontFeatureSettings = "tnum"
+            includeFontPadding = false
         }
-        pill.addView(timeView)
+        topRow.addView(timeView)
 
-        val padH = dp(7)
-        val padV = dp(4)
+        card.addView(
+            topRow,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10)
+            }
+        )
+
+        // ── 하단 줄: [일시정지/재개/시작] [종료] [앱] ──
+        val bottomRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        val padH = dp(8)
+        val btnH = dp(48)
+        val gap = dp(8)
+
         toggleView = TextView(ctx).apply {
-            textSize = 11.5f
+            textSize = 15.5f
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            setPadding(padH, padV, padH, padV)
+            gravity = Gravity.CENTER
+            setPadding(padH, 0, padH, 0)
             setOnClickListener { onToggle() }
         }
-        pill.addView(toggleView)
+        bottomRow.addView(
+            toggleView,
+            LinearLayout.LayoutParams(0, btnH, 1.5f).apply { rightMargin = gap }
+        )
 
         stopView = TextView(ctx).apply {
             text = "종료"
-            textSize = 11.5f
+            textSize = 15.5f
             setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.parseColor("#FFB4BC"))
-            setPadding(padH, padV, dp(4), padV)
+            setTextColor(Color.parseColor("#FFD9DD"))
+            gravity = Gravity.CENTER
+            setPadding(padH, 0, padH, 0)
+            background = roundBg(0x33FF6B81, 18)
             setOnClickListener { onStop() }
         }
-        pill.addView(stopView)
+        bottomRow.addView(
+            stopView,
+            LinearLayout.LayoutParams(0, btnH, 1f).apply { rightMargin = gap }
+        )
 
-        val openView = TextView(ctx).apply {
+        openView = TextView(ctx).apply {
             text = "앱"
-            textSize = 11.5f
+            textSize = 15.5f
             setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.parseColor("#C9D2E3"))
-            setPadding(dp(5), padV, dp(4), padV)
+            setTextColor(Color.parseColor("#DCE4F2"))
+            gravity = Gravity.CENTER
+            setPadding(padH, 0, padH, 0)
+            background = roundBg(0x22FFFFFF, 18)
             setOnClickListener { onOpenApp() }
         }
-        pill.addView(openView)
+        bottomRow.addView(
+            openView,
+            LinearLayout.LayoutParams(0, btnH, 0.9f)
+        )
 
+        card.addView(
+            bottomRow,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        )
+
+        val maxX = (dm.widthPixels - cardW).coerceAtLeast(0)
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            cardW,
             WindowManager.LayoutParams.WRAP_CONTENT,
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -139,12 +190,12 @@ class FloatTimerOverlay(
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = if (prefs.floatX >= 0) prefs.floatX else dp(10)
+            x = (if (prefs.floatX >= 0) prefs.floatX else maxX / 2).coerceIn(0, maxX)
             y = if (prefs.floatY >= 0) prefs.floatY else dp(140)
         }
 
-        pill.setOnClickListener { onToggle() }
-        pill.setOnTouchListener(object : View.OnTouchListener {
+        card.setOnClickListener { onToggle() }
+        card.setOnTouchListener(object : View.OnTouchListener {
             private var downRawX = 0f
             private var downRawY = 0f
             private var startX = 0
@@ -164,9 +215,10 @@ class FloatTimerOverlay(
                     MotionEvent.ACTION_MOVE -> {
                         val dx = ev.rawX - downRawX
                         val dy = ev.rawY - downRawY
-                        if (Math.abs(dx) + Math.abs(dy) > dp(6)) moved = true
+                        if (Math.abs(dx) + Math.abs(dy) > dp(8)) moved = true
                         if (moved) {
-                            p.x = (startX + dx.toInt()).coerceAtLeast(0)
+                            val right = (dm.widthPixels - p.width).coerceAtLeast(0)
+                            p.x = (startX + dx.toInt()).coerceIn(0, right)
                             p.y = (startY + dy.toInt()).coerceAtLeast(0)
                             try {
                                 wm.updateViewLayout(v, p)
@@ -189,8 +241,8 @@ class FloatTimerOverlay(
         })
 
         try {
-            wm.addView(pill, params)
-            root = pill
+            wm.addView(card, params)
+            root = card
             lp = params
             shown = true
             lastSig = ""
@@ -213,7 +265,7 @@ class FloatTimerOverlay(
         lastSig = ""
     }
 
-    /** 알림과 같은 상태를 알약에 반영한다 (초가 바뀔 때만 갱신) */
+    /** 알림과 같은 상태를 카드에 반영한다 (초가 바뀔 때만 갱신) */
     fun update(st: TimerStatus, now: Long = System.currentTimeMillis()) {
         val v = root ?: return
         val elapsed = st.elapsedAt(now)
@@ -235,10 +287,10 @@ class FloatTimerOverlay(
             else -> "시작"
         }
         if (st.running) {
-            toggleView?.background = roundBg(0x33FFFFFF, 14)
+            toggleView?.background = roundBg(0x33FFFFFF, 18)
             toggleView?.setTextColor(Color.WHITE)
         } else {
-            toggleView?.background = roundBg(bright, 14)
+            toggleView?.background = roundBg(bright, 18)
             toggleView?.setTextColor(Color.parseColor("#11131C"))
         }
         stopView?.visibility = if (st.hasSession) View.VISIBLE else View.GONE
