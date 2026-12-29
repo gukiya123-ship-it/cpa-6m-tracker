@@ -16,7 +16,7 @@ import androidx.core.content.ContextCompat
 /**
  * 홈 화면 상시 스톱워치 위젯(AppWidgetProvider).
  *
- *  · 과목 배지(감사·원가·재관·중급) + 과목 색
+ *  · 과목 배지(감사·원가·잼관·중급) + 과목 색
  *  · 측정 중에는 Chronometer 로 초 단위 실시간 카운트, 일시정지·대기 중에는 정적 HH:MM:SS
  *  · 상태(측정 중 / 일시정지 / 대기 중) + 오늘 총 공부시간(네이티브 미러 기준)
  *  · 버튼: 시작 / 일시정지 / 재개 / 종료 — 모두 FocusWatchService 로 보내 앱 안팎의 컨트롤

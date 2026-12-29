@@ -103,7 +103,7 @@ class FocusWatchService : Service() {
         fun subjectShort(subject: String?): String = when (subject) {
             "audit" -> "감사"
             "cost" -> "원가"
-            "fin" -> "재관"
+            "fin" -> "잼관"
             "adv" -> "중급"
             else -> "공부"
         }
@@ -211,7 +211,7 @@ class FocusWatchService : Service() {
                 refreshAfterAction()
             }
             ACTION_TIMER_CYCLE_SUBJECT -> scope.launch {
-                // 홈 화면 위젯의 과목 배지 탭: 대기·일시정지 중이면 다음 과목으로(감사→원가→재관→중급)
+                // 홈 화면 위젯의 과목 배지 탭: 대기·일시정지 중이면 다음 과목으로(감사→원가→잼관→중급)
                 val cur = TimerController.readStatus(this@FocusWatchService, prefs)
                 if (!cur.running) {
                     val idx = TimerController.SUBJECTS.indexOf(cur.subject).let { if (it < 0) 0 else it }

@@ -13,7 +13,7 @@
     <color name="widget_btn_soft_bg">#EEF1F6</color>
     <color name="widget_stop_text">#B42318</color>
 
-    <!-- 과목 색: styles.css 의 과목 색 토큰과 같은 값 (감사 빨강 · 원가 파랑 · 재관 청록 · 중급 주황) -->
+    <!-- 과목 색: styles.css 의 과목 색 토큰과 같은 값 (감사 빨강 · 원가 파랑 · 잼관 청록 · 중급 주황) -->
     <color name="widget_subject_audit">#BC285A</color>
     <color name="widget_subject_audit_soft">#FDE7EE</color>
     <color name="widget_subject_cost">#1165B5</color>

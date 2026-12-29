@@ -422,7 +422,7 @@ private fun SettingsScreen(prefs: AppPrefs) {
                     Text("홈 화면 스톱워치 위젯", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Ink)
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "홈 화면에서 과목 배지·실시간 시간·시작/일시정지/재개/종료를 바로 조작해요. 배지(대기·일시정지 중)를 누르면 과목이 감사→원가→재관→중급 순으로 바뀌고, 시간과 카드 영역을 누르면 앱이 열려요. 위젯은 세로로 늘이지면 4×2 전체 모양, 줄이면 4×1 컴팩트 모양으로 바뀌어요.",
+                        "홈 화면에서 과목 배지·실시간 시간·시작/일시정지/재개/종료를 바로 조작해요. 배지(대기·일시정지 중)를 누르면 과목이 감사→원가→잼관→중급 순으로 바뀌고, 시간과 카드 영역을 누르면 앱이 열려요. 위젯은 세로로 늘이지면 4×2 전체 모양, 줄이면 4×1 컴팩트 모양으로 바뀌어요.",
                         fontSize = 12.5.sp, color = Sub, lineHeight = 18.sp
                     )
                     Spacer(Modifier.height(10.dp))

@@ -10,7 +10,7 @@
    ========================================================================= */
 window.PLAN_DATA = {
   revision: 2,
-  appVersion: '2.1.4',
+  appVersion: '2.1.5',
   appName: 'CPA 2차 6개월 공부 점검',
   shortName: 'CPA 6M',
 
@@ -37,7 +37,7 @@ window.PLAN_DATA = {
   subjects: [
     { id: 'audit', name: '회계감사',   short: '감사', tag: '최약', goals: { early: 3.5, late: 4.0 } },
     { id: 'cost',  name: '원가관리회계', short: '원가', tag: '',     goals: { early: 2.5, late: 2.0 } },
-    { id: 'fin',   name: '재무관리',   short: '재관', tag: '',     goals: { early: 2.0, late: 2.0 } },
+    { id: 'fin',   name: '재무관리',   short: '잼관', tag: '',     goals: { early: 2.0, late: 2.0 } },
     { id: 'adv',   name: '중급회계',   short: '중급', tag: '최강', goals: { early: 2.0, late: 2.0 } }
   ],
 

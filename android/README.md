@@ -3,16 +3,16 @@
 `cpa-6m-tracker` PWA(https://gukiya123-ship-it.github.io/cpa-6m-tracker/)를 WebView로 그대로 띄우고, **허용 앱이 아닌 앱을 열면 집중 스톱워치를 자동으로 일시정지**하는 얇은 네이티브 껍데기다. 앱을 나가도 홈 화면 위젯·상단 알림바·퀵세팅 타일·(선택) 플로팅 알약 버튼으로 공부시간 측정을 이어갈 수 있다.
 
 - 패키지: `com.cpa6m.tracker` · minSdk 29 (Android 10) · targetSdk 36
-- 스톱워치 제어: 페이지의 `window.__cpaNativeControl` (app.js v2.1.4의 브리지 v3) — `status / start / pause / pauseAt / resume / stop / setSubject` (`status`에 `elapsedMs`·`hasSession`·`todaySec`·`todayKey` 포함)
+- 스톱워치 제어: 페이지의 `window.__cpaNativeControl` (app.js v2.1.5의 브리지 v3) — `status / start / pause / pauseAt / resume / stop / setSubject` (`status`에 `elapsedMs`·`hasSession`·`todaySec`·`todayKey` 포함)
 - 데이터: 기존 `localStorage`(`cpa6m.state.v1`)를 WebView 저장소에 그대로 둔다. 앱 업데이트(덮어쓰기 설치)로 지워지지 않는다.
 
 ## 홈 화면 스톱워치 위젯 (v1.0.3)
 
 | 기능 | 동작 |
 | --- | --- |
-| 표시 | 과목 배지(`감사` 빨강 · `원가` 파랑 · `재관` 청록 · `중급` 주황) + 상태(`측정 중` / `일시정지` / `대기 중`) + 실시간 시간(측정 중엔 `Chronometer`, 일시정지·대기 중엔 정적 `HH:MM:SS`) + 오늘 총 공부시간(미러 기준) |
+| 표시 | 과목 배지(`감사` 빨강 · `원가` 파랑 · `잼관` 청록 · `중급` 주황) + 상태(`측정 중` / `일시정지` / `대기 중`) + 실시간 시간(측정 중엔 `Chronometer`, 일시정지·대기 중엔 정적 `HH:MM:SS`) + 오늘 총 공부시간(미러 기준) |
 | 버튼 | 대기: `시작` / 측정 중: `일시정지`·`종료` / 일시정지: `재개`·`종료` — 모두 `FocusWatchService`의 기존 `TimerController` 로직·`pendingTimerOps` 큐로 처리(앱을 열면 `TimerSync.reconcileOnPageReady`가 반영) |
-| 과목 배지 탭 | 대기·일시정지 중이면 다음 과목 순환(`감사→원가→재관→중급`), 측정 중이면 앱 열기 |
+| 과목 배지 탭 | 대기·일시정지 중이면 다음 과목 순환(`감사→원가→잼관→중급`), 측정 중이면 앱 열기 |
 | 카드·시간 탭 | `MainActivity` 실행 |
 | 크기 | `4×2`(전체 · `widget_timer_full.xml`) 또는 세로로 줄인 `4×1`(컴팩트 · `widget_timer_compact.xml`). `onAppWidgetOptionsChanged`에서 높이를 보고 고른다 |
 | 테마 | 라이트·다크 색 모두 `values/colors.xml` · `values-night/colors.xml` 리소스로 분리(Samsung One UI 라이트/다크) |

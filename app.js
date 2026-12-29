@@ -575,7 +575,7 @@
     let s = String(t || '').replace(/^[^\w가-힣]+/, '');
     s = s.replace(/\s*\([^)]*\)\s*/g, ' ').trim();
     s = s.split('·')[0].trim();
-    s = s.replace('원가관리회계', '원가').replace('회계감사', '감사').replace('재무관리', '재관').replace('중급회계', '중급');
+    s = s.replace('원가관리회계', '원가').replace('회계감사', '감사').replace('재무관리', '잼관').replace('중급회계', '중급');
     return s;
   }
   // Keep the saved wording intact, including notes on edited routines.
@@ -2994,7 +2994,7 @@
     const w0 = mondayOf(k);
     base.reviews = [
       { id: 'rv-s1', weekKey: addDays(w0, -7), good: '감사 하끝을 매일 아침 먼저 시작해서 3.5h 지킴', miss: '수요일 늦잠으로 2시간 밀림', fix: '전날 밤에 다음 날 첫 과목(감사 하끝)만 정해 두기', updatedAt: Date.now() - 7 * DAY },
-      { id: 'rv-s2', weekKey: addDays(w0, -14), good: '원가 타임어택 10분 단축 성공', miss: '재관 70제 마무리 미룸', fix: '재관은 점심 전 1시간 고정 슬롯으로 옮기기', updatedAt: Date.now() - 14 * DAY }
+      { id: 'rv-s2', weekKey: addDays(w0, -14), good: '원가 타임어택 10분 단축 성공', miss: '잼관 70제 마무리 미룸', fix: '잼관은 점심 전 1시간 고정 슬롯으로 옮기기', updatedAt: Date.now() - 14 * DAY }
     ];
     reviewDraft = null;
     state = base;
