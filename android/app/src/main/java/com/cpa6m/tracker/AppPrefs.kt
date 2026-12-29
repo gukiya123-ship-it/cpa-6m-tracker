@@ -71,6 +71,42 @@ class AppPrefs(context: Context) {
         get() = sp.getInt("dismissed_update", 0)
         set(v) = sp.edit().putInt("dismissed_update", v).apply()
 
+    /* ---------- 스톱워치 네이티브 미러 (WebView 없이도 알림·타일·플로팅 표시) ---------- */
+    var timerRunning: Boolean
+        get() = sp.getBoolean("timer_running", false)
+        set(v) = sp.edit().putBoolean("timer_running", v).apply()
+
+    var timerSubject: String
+        get() = sp.getString("timer_subject", "audit") ?: "audit"
+        set(v) = sp.edit().putString("timer_subject", v).apply()
+
+    var timerStartedAt: Long
+        get() = sp.getLong("timer_started_at", 0L)
+        set(v) = sp.edit().putLong("timer_started_at", v).apply()
+
+    var timerAccumulatedMs: Long
+        get() = sp.getLong("timer_accumulated_ms", 0L)
+        set(v) = sp.edit().putLong("timer_accumulated_ms", v).apply()
+
+    /** WebView가 내려가 있는 동안 누른 알림·타일·플로팅 동작을 페이지가 뜰 때 재생할 큐(JSON 배열) */
+    var pendingTimerOps: String
+        get() = sp.getString("pending_timer_ops", "[]") ?: "[]"
+        set(v) = sp.edit().putString("pending_timer_ops", v).apply()
+
+    /** 플로팅 미니 타이머 버튼 ON/OFF (선택형 · SYSTEM_ALERT_WINDOW 권한 필요) */
+    var floatTimerEnabled: Boolean
+        get() = sp.getBoolean("float_timer_enabled", false)
+        set(v) = sp.edit().putBoolean("float_timer_enabled", v).apply()
+
+    /** 플로팅 버튼 위치 (px, -1 = 기본) */
+    var floatX: Int
+        get() = sp.getInt("float_timer_x", -1)
+        set(v) = sp.edit().putInt("float_timer_x", v).apply()
+
+    var floatY: Int
+        get() = sp.getInt("float_timer_y", -1)
+        set(v) = sp.edit().putInt("float_timer_y", v).apply()
+
     /** 알림 권한을 이미 한 번 물어봤는지 */
     var notifAsked: Boolean
         get() = sp.getBoolean("notif_asked", false)

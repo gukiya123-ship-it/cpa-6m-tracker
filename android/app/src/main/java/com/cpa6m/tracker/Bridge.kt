@@ -11,11 +11,27 @@ import org.json.JSONTokener
 import java.lang.ref.WeakReference
 import kotlin.coroutines.resume
 
-data class TimerStatus(val running: Boolean, val subject: String, val startedAt: Long, val accumulatedMs: Long)
+data class TimerStatus(
+    val running: Boolean,
+    val subject: String,
+    val startedAt: Long,
+    val accumulatedMs: Long,
+    val elapsedMs: Long = accumulatedMs,
+    val hasSession: Boolean = running || accumulatedMs > 0
+) {
+    /** 기준 시각 기준 경과 ms (실행 중이면 startedAt부터 흐른 시간을 더한다) */
+    fun elapsedAt(now: Long): Long =
+        accumulatedMs + if (running && startedAt > 0) (now - startedAt).coerceAtLeast(0) else 0
+}
 
 /**
- * WebView 페이지의 window.__cpaNativeControl(pause / pauseAt / resume / status)을 실행하는 얇은 다리.
- * 페이지(v2.1.2+)가 아직 안 떴거나 브리지가 없으면 null/false를 돌려준다.
+ * WebView 페이지의 window.__cpaNativeControl(status / start / pause / pauseAt / resume / stop / setSubject)을
+ * 실행하는 얇은 다리. 페이지(v2.1.3+)가 아직 안 떴거나 브리지가 없으면 null을 돌려준다.
+ *
+ * 반환값 규약
+ *  · null  = 브리지 없음(WebView 없음·페이지 미준비·구버전 페이지) 또는 실행 오류
+ *  · true/false = 웹앱이 실제로 처리한 결과
+ *  · Long  = stop()이 기록한 초
  */
 object Bridge {
     private var ref: WeakReference<WebView>? = null
@@ -29,11 +45,13 @@ object Bridge {
         if (ref?.get() === w) ref = null
     }
 
+    fun isAttached(): Boolean = ref?.get() != null
+
     private fun script(expr: String): String =
         "(function(){try{var c=window.__cpaNativeControl;if(!c)return JSON.stringify({ok:false,err:'no-bridge'});" +
             "var r=" + expr + ";return JSON.stringify({ok:true,d:r});}catch(e){return JSON.stringify({ok:false,err:String(e&&e.message||e)});}})()"
 
-    private suspend fun eval(js: String, timeoutMs: Long = 1500L): JSONObject? {
+    private suspend fun eval(js: String, timeoutMs: Long = 1200L): JSONObject? {
         val w = ref?.get() ?: return null
         val raw = withTimeoutOrNull(timeoutMs) {
             suspendCancellableCoroutine<String?> { cont ->
@@ -56,30 +74,50 @@ object Bridge {
         }
     }
 
+    private suspend fun call(expr: String, timeoutMs: Long = 1200L): JSONObject? {
+        val o = eval(script(expr), timeoutMs) ?: return null
+        return if (o.optBoolean("ok")) o else null
+    }
+
     suspend fun status(): TimerStatus? {
-        val o = eval(script("c.status()")) ?: return null
-        if (!o.optBoolean("ok")) return null
+        val o = call("c.status()", 900L) ?: return null
         val d = o.optJSONObject("d") ?: return null
+        val running = d.optBoolean("running")
+        val acc = d.optLong("accumulatedMs")
         return TimerStatus(
-            running = d.optBoolean("running"),
+            running = running,
             subject = d.optString("subject", "audit"),
             startedAt = d.optLong("startedAt"),
-            accumulatedMs = d.optLong("accumulatedMs")
+            accumulatedMs = acc,
+            elapsedMs = d.optLong("elapsedMs", acc),
+            hasSession = d.optBoolean("hasSession", running || acc > 0)
         )
     }
 
-    suspend fun pause(): Boolean {
-        val o = eval(script("c.pause()")) ?: return false
-        return o.optBoolean("ok") && o.optBoolean("d")
+    suspend fun start(subject: String, atMs: Long): Boolean? {
+        val o = call("c.start(${JSONObject.quote(subject)}, $atMs)") ?: return null
+        return o.optBoolean("d")
     }
 
-    suspend fun pauseAt(atMs: Long): Boolean {
-        val o = eval(script("c.pauseAt($atMs)")) ?: return false
-        return o.optBoolean("ok") && o.optBoolean("d")
+    suspend fun resume(atMs: Long = 0L): Boolean? {
+        val o = call(if (atMs > 0) "c.resume($atMs)" else "c.resume()") ?: return null
+        return o.optBoolean("d")
     }
 
-    suspend fun resume(): Boolean {
-        val o = eval(script("c.resume()")) ?: return false
-        return o.optBoolean("ok") && o.optBoolean("d")
+    suspend fun pause(atMs: Long = 0L): Boolean? {
+        val o = call(if (atMs > 0) "c.pauseAt($atMs)" else "c.pause()") ?: return null
+        return o.optBoolean("d")
+    }
+
+    suspend fun pauseAt(atMs: Long): Boolean? = pause(atMs)
+
+    suspend fun stop(atMs: Long = 0L): Long? {
+        val o = call(if (atMs > 0) "c.stop($atMs)" else "c.stop()") ?: return null
+        return o.optLong("d")
+    }
+
+    suspend fun setSubject(sid: String): Boolean? {
+        val o = call("c.setSubject(${JSONObject.quote(sid)})") ?: return null
+        return o.optBoolean("d")
     }
 }

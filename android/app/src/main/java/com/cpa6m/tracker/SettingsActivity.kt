@@ -139,6 +139,20 @@ private fun openBatterySettings(ctx: Context) {
     }
 }
 
+private fun overlayPermissionIntent(ctx: Context): Intent =
+    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}"))
+
+private fun openOverlaySettings(ctx: Context) {
+    try {
+        ctx.startActivity(overlayPermissionIntent(ctx).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (e: Exception) {
+        try {
+            ctx.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: Exception) {
+        }
+    }
+}
+
 @Composable
 private fun SettingsScreen(prefs: AppPrefs) {
     val ctx = LocalContext.current
@@ -153,6 +167,9 @@ private fun SettingsScreen(prefs: AppPrefs) {
     var usageOk by remember { mutableStateOf(Usage.hasUsageAccess(ctx)) }
     var notifOk by remember { mutableStateOf(hasNotifPermission(ctx)) }
     var batteryOk by remember { mutableStateOf(isIgnoringBattery(ctx)) }
+    var floatTimer by remember { mutableStateOf(prefs.floatTimerEnabled) }
+    var overlayOk by remember { mutableStateOf(Settings.canDrawOverlays(ctx)) }
+    var overlayPending by remember { mutableStateOf(false) }
     var updateMsg by remember { mutableStateOf<String?>(null) }
     var checking by remember { mutableStateOf(false) }
 
@@ -165,6 +182,19 @@ private fun SettingsScreen(prefs: AppPrefs) {
         notifOk = granted
     }
 
+    val overlayPerm = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { _ ->
+        val ok = Settings.canDrawOverlays(ctx)
+        overlayOk = ok
+        if (overlayPending) {
+            overlayPending = false
+            if (ok) {
+                floatTimer = true
+                prefs.floatTimerEnabled = true
+                FocusWatchService.start(ctx)
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
         apps = withContext(Dispatchers.IO) { Usage.loadApps(ctx, prefs.allowlist) }
     }
@@ -173,6 +203,7 @@ private fun SettingsScreen(prefs: AppPrefs) {
             usageOk = Usage.hasUsageAccess(ctx)
             notifOk = hasNotifPermission(ctx)
             batteryOk = isIgnoringBattery(ctx)
+            overlayOk = Settings.canDrawOverlays(ctx)
             delay(800)
         }
     }
@@ -300,6 +331,83 @@ private fun SettingsScreen(prefs: AppPrefs) {
                     Spacer(Modifier.height(4.dp))
                     Text(
                         "자동 재개가 켜져 있으면 본 앱이나 허용 앱으로 돌아오는 순간 멈췄던 곳부터 다시 측정해요. 끄면 직접 재생을 눌러야 해요.",
+                        fontSize = 12.5.sp, color = Sub, lineHeight = 18.sp
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "알림창의 스톱워치 알림에서 바로 시작·일시정지·재개·종료(저장)할 수 있고, 퀵세팅 편집에서 '공부 타이머' 타일을 추가하면 한 번에 토글돼요.",
+                        fontSize = 12.5.sp, color = Sub, lineHeight = 18.sp
+                    )
+                }
+            }
+
+            item { Spacer(Modifier.height(10.dp)) }
+
+            item {
+                CardBox {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("플로팅 미니 타이머", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Ink)
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                when {
+                                    floatTimer && overlayOk -> "켜짐 · 인강·PDF 등 다른 앱 위에 표시"
+                                    floatTimer -> "켜짐 · 다른 앱 위에 표시 권한이 필요해요"
+                                    else -> "꺼짐 — 다른 앱 위에 알약 버튼 표시"
+                                },
+                                fontSize = 12.5.sp, color = if (floatTimer && !overlayOk) Warn else Sub
+                            )
+                        }
+                        Switch(
+                            checked = floatTimer,
+                            onCheckedChange = { on ->
+                                if (!on) {
+                                    floatTimer = false
+                                    prefs.floatTimerEnabled = false
+                                    FocusWatchService.sendAction(ctx, FocusWatchService.ACTION_REFRESH)
+                                } else if (Settings.canDrawOverlays(ctx)) {
+                                    overlayOk = true
+                                    floatTimer = true
+                                    prefs.floatTimerEnabled = true
+                                    FocusWatchService.start(ctx)
+                                } else {
+                                    overlayPending = true
+                                    try {
+                                        overlayPerm.launch(overlayPermissionIntent(ctx))
+                                    } catch (e: Exception) {
+                                        overlayPending = false
+                                        openOverlaySettings(ctx)
+                                    }
+                                }
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = Primary,
+                                checkedBorderColor = Primary
+                            )
+                        )
+                    }
+                    if (floatTimer && !overlayOk) {
+                        Spacer(Modifier.height(8.dp))
+                        PermRow(
+                            title = "다른 앱 위에 표시",
+                            ok = false,
+                            okText = "허용됨",
+                            needText = "필요",
+                            buttonText = "설정 열기",
+                            onClick = {
+                                overlayPending = true
+                                try {
+                                    overlayPerm.launch(overlayPermissionIntent(ctx))
+                                } catch (e: Exception) {
+                                    openOverlaySettings(ctx)
+                                }
+                            }
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "켜면 인강·PDF 등 다른 앱 위에 작은 알약 버튼이 떠요. 알약(또는 시작·일시정지)을 누르면 측정 토글, 종료는 오늘 기록에 저장, 앱은 이 앱을 열어요. 본 앱 화면에서는 숨겨요.",
                         fontSize = 12.5.sp, color = Sub, lineHeight = 18.sp
                     )
                 }

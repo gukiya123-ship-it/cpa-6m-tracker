@@ -127,7 +127,7 @@ class MainActivity : ComponentActivity() {
 
         maybeAskNotificationPermission()
 
-        if (prefs.watchEnabled) FocusWatchService.start(this)
+        if (needsService()) FocusWatchService.start(this)
 
         checkUpdateOnce()
 
@@ -136,6 +136,7 @@ class MainActivity : ComponentActivity() {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 while (true) {
                     syncBarsFromPage()
+                    ensureServiceIfTimerRunning()
                     delay(1200)
                 }
             }
@@ -161,6 +162,8 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         watchState()
         syncBarsFromPage()
+        // 설정에서 플로팅 타이머 권한을 허용하고 돌아온 경우 등 — 서비스가 꺼져 있으면 다시 띄운다
+        if (needsService()) FocusWatchService.start(this)
         lifecycleScope.launch { TimerSync.reconcileOnPageReady(this@MainActivity) }
         // 업데이트 설치 권한 설정에서 돌아온 경우 설치 화면을 다시 연다
         val apk = pendingInstallApk
@@ -510,6 +513,23 @@ class MainActivity : ComponentActivity() {
 
     private fun watchState() {
         WatchState.watchEnabled.value = prefs.watchEnabled
+    }
+
+    private fun needsService(): Boolean =
+        prefs.watchEnabled || prefs.floatTimerEnabled || TimerController.mirrorStatus(prefs).hasSession
+
+    /** 집중 감시·플로팅이 꺼져 있어도 앱 안에서 스톱워치를 시작하면 알림바 컨트롤을 위해 서비스를 띄운다 */
+    private fun ensureServiceIfTimerRunning() {
+        if (WatchState.serviceRunning.value) return
+        val js = "(function(){try{var c=window.__cpaNativeControl;return c&&c.status().running?'1':'0'}catch(e){return '0'}})()"
+        webView.evaluateJavascript(js) { raw ->
+            if (raw?.contains("1") == true && !WatchState.serviceRunning.value) FocusWatchService.start(this)
+        }
+    }
+
+    override fun onDestroy() {
+        Bridge.detach(webView)
+        super.onDestroy()
     }
 
     /** 페이지에서 호출하는 최소한의 네이티브 기능 (백업 JSON 저장만) */

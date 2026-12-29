@@ -3360,10 +3360,41 @@
     // 안드로이드 래퍼(APK) 전용 최소 제어 핸들 — 허용 앱 밖으로 나가면 스톱워치를 정확히 일시정지·재개한다.
     // 일반 브라우저에서는 아무도 호출하지 않으므로 화면·데이터에 영향이 없다.
     window.__cpaNativeControl = {
-      version: 1,
+      version: 2,
       status: function () {
         const t = state.timer;
-        return { running: !!t.running, subject: t.subject || 'audit', startedAt: t.startedAt || 0, accumulatedMs: t.accumulatedMs || 0 };
+        const ms = timerElapsedMs();
+        return {
+          running: !!t.running, subject: t.subject || 'audit',
+          startedAt: t.startedAt || 0, accumulatedMs: t.accumulatedMs || 0,
+          elapsedMs: ms, hasSession: !!t.running || (t.accumulatedMs || 0) > 0
+        };
+      },
+      // 과목 전환(측정 중에는 웹에서 직접) — 알림·타일·플로팅 버튼에서 과목 고를 때
+      setSubject: function (sid) {
+        if (!PD.subjects.some((s) => s.id === sid)) return false;
+        if ((state.timer.subject || 'audit') === sid) return true;
+        if (state.timer.running) return false;
+        selectTimerSubject(sid);
+        return (state.timer.subject || 'audit') === sid;
+      },
+      // 알림바·퀵세팅 타일·플로팅 버튼에서 시작 (과목을 넘기면 대기 상태에서 그 과목으로 전환)
+      start: function (subject, atMs) {
+        const t = state.timer;
+        if (t.running) return false;
+        if (subject && PD.subjects.some((s) => s.id === subject) && (t.subject || 'audit') !== subject) {
+          if ((t.accumulatedMs || 0) > 0) return false;
+          t.subject = subject;
+          t.accumulatedMs = 0;
+        }
+        if (!t.subject) t.subject = 'audit';
+        const at = Number(atMs);
+        t.running = true;
+        t.startedAt = (at > 0 && at <= Date.now()) ? at : Date.now();
+        const f = focusEnsure(todayKey());
+        if (!f.on) f.on = true;
+        save(); renderActiveTab(); updateMiniTimer(); updateTitle();
+        return true;
       },
       pause: function () {
         const t = state.timer;
@@ -3385,14 +3416,30 @@
         save(); renderActiveTab(); updateMiniTimer(); updateTitle();
         return true;
       },
-      resume: function () {
+      resume: function (atMs) {
         const t = state.timer;
         if (t.running) return false;
         if (!t.subject) t.subject = 'audit';
-        t.running = true; t.startedAt = Date.now();
+        const at = Number(atMs);
+        t.running = true;
+        t.startedAt = (at > 0 && at <= Date.now()) ? at : Date.now();
         save(); renderActiveTab(); updateMiniTimer(); updateTitle();
         return true;
-      }
+      },
+      // 종료(저장): 20초 이상이면 오늘 기록에 누적한다. 기록한 초를 돌려준다.
+      stop: function (atMs) {
+        const t = state.timer;
+        if (t.running) {
+          const now = Date.now();
+          const at = Number(atMs);
+          const end = Math.min(now, Math.max(at > 0 ? at : now, t.startedAt || 0));
+          t.accumulatedMs = (t.accumulatedMs || 0) + (t.startedAt ? Math.max(0, end - t.startedAt) : 0);
+          t.running = false; t.startedAt = null;
+        }
+        const committed = stopTimer();
+        return Number(committed) || 0;
+      },
+      stopAt: function (atMs) { return this.stop(atMs); }
     };
   }
 

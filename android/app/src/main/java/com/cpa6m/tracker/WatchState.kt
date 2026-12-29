@@ -11,4 +11,6 @@ object WatchState {
     val pausedApp = MutableStateFlow<String?>(null)
     val timerRunning = MutableStateFlow(false)
     val timerSubject = MutableStateFlow("audit")
+    val timerStartedAt = MutableStateFlow(0L)
+    val timerAccumulatedMs = MutableStateFlow(0L)
 }

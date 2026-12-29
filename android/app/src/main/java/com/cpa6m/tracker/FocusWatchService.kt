@@ -17,6 +17,7 @@ import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -29,12 +30,16 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 /**
- * 포그라운드 감시 서비스.
- * UsageStatsManager 이벤트로 지금 화면에 있는 앱을 추적해, 허용 앱이 아닌 앱이 1.8초 이상 이어서 떠 있으면
- * WebView 스톱워치를 자동 일시정지하고, 허용 앱·본 앱으로 돌아오면(자동 재개 ON일 때) 다시 재생한다.
- * 화면이 꺼졌거나 잠금 상태일 때는 아무것도 하지 않는다(책·태블릿 공부 중일 수 있으므로).
+ * 통합 포그라운드 서비스.
+ *  1) 집중 감시 — UsageStatsManager 이벤트로 지금 화면에 있는 앱을 추적해, 허용 앱이 아닌 앱이
+ *     1.8초 이상 이어서 떠 있으면 WebView 스톱워치를 자동 일시정지하고, 허용 앱·본 앱으로 돌아오면
+ *     (자동 재개 ON일 때) 다시 재생한다. 화면이 꺼졌거나 잠금 상태일 때는 아무것도 하지 않는다.
+ *  2) 스톱워치 컨트롤 — 상시 알림에 현재 과목·경과 시간·상태와 시작/일시정지/재개/종료(저장) 버튼을
+ *     표시한다. WebView가 내려가 있어도 동작하며, 페이지가 뜨면 TimerSync가 시간 순으로 재생한다.
+ *  3) 선택형 플로팅 미니 타이머(다른 앱 위 알약 버튼)를 표시·갱신한다.
  */
 class FocusWatchService : Service() {
 
@@ -42,6 +47,12 @@ class FocusWatchService : Service() {
         private const val TAG = "FocusWatch"
         const val ACTION_STOP_WATCH = "com.cpa6m.tracker.action.STOP_WATCH"
         const val ACTION_RESUME_FROM_NOTIF = "com.cpa6m.tracker.action.RESUME_FROM_NOTIF"
+        const val ACTION_TIMER_START = "com.cpa6m.tracker.action.TIMER_START"
+        const val ACTION_TIMER_PAUSE = "com.cpa6m.tracker.action.TIMER_PAUSE"
+        const val ACTION_TIMER_RESUME = "com.cpa6m.tracker.action.TIMER_RESUME"
+        const val ACTION_TIMER_STOP = "com.cpa6m.tracker.action.TIMER_STOP"
+        const val ACTION_TIMER_TOGGLE = "com.cpa6m.tracker.action.TIMER_TOGGLE"
+        const val ACTION_REFRESH = "com.cpa6m.tracker.action.REFRESH"
         private const val CH_ONGOING = "watch_ongoing"
         private const val CH_PAUSE = "watch_pause"
         private const val NOTIF_ONGOING = 1001
@@ -53,6 +64,22 @@ class FocusWatchService : Service() {
                 ContextCompat.startForegroundService(ctx, Intent(ctx, FocusWatchService::class.java))
             } catch (e: Exception) {
                 Log.w(TAG, "service start failed", e)
+            }
+        }
+
+        /** 알림 버튼·퀵세팅 타일·플로팅 버튼의 동작을 서비스로 보낸다 */
+        fun sendAction(ctx: Context, action: String) {
+            if (action == ACTION_REFRESH && !WatchState.serviceRunning.value) return
+            val i = Intent(ctx, FocusWatchService::class.java).setAction(action)
+            try {
+                if (WatchState.serviceRunning.value) ctx.startService(i)
+                else ContextCompat.startForegroundService(ctx, i)
+            } catch (e: Exception) {
+                try {
+                    ctx.startService(i)
+                } catch (e2: Exception) {
+                    Log.w(TAG, "sendAction failed: $action", e2)
+                }
             }
         }
 
@@ -71,6 +98,40 @@ class FocusWatchService : Service() {
             "adv" -> "중급회계"
             else -> "스톱워치"
         }
+
+        fun subjectShort(subject: String?): String = when (subject) {
+            "audit" -> "감사"
+            "cost" -> "원가"
+            "fin" -> "재관"
+            "adv" -> "중급"
+            else -> "공부"
+        }
+
+        /** 라이트 배경·알림 강조용 진한 과목 색 (styles.css 의 --s-* 와 같은 값) */
+        fun subjectColor(subject: String?): Int = when (subject) {
+            "audit" -> 0xFFBC285A.toInt()
+            "cost" -> 0xFF1165B5.toInt()
+            "fin" -> 0xFF0B837F.toInt()
+            "adv" -> 0xFF985400.toInt()
+            else -> 0xFF4945CF.toInt()
+        }
+
+        /** 어두운 알약(플로팅 버튼) 위에서 잘 보이는 밝은 과목 색 (다크 모드 --s-* 와 같은 값) */
+        fun subjectColorBright(subject: String?): Int = when (subject) {
+            "audit" -> 0xFFFF7BA0.toInt()
+            "cost" -> 0xFF59B2FF.toInt()
+            "fin" -> 0xFF4DD8CF.toInt()
+            "adv" -> 0xFFFFB020.toInt()
+            else -> 0xFFADAAFF.toInt()
+        }
+
+        fun fmtHMS(ms: Long): String {
+            val total = ms.coerceAtLeast(0) / 1000
+            val h = total / 3600
+            val m = (total % 3600) / 60
+            val s = total % 60
+            return String.format(Locale.US, "%02d:%02d:%02d", h, m, s)
+        }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -81,13 +142,16 @@ class FocusWatchService : Service() {
     private lateinit var nm: NotificationManager
 
     private var loopJob: Job? = null
+    private var overlay: FloatTimerOverlay? = null
     private var lastEventTime = 0L
     private var lastFg: String? = null
     private var candidatePkg: String? = null
     private var candidateSince = 0L
     private var candidateHandled = false
     private var lastStatusPoll = 0L
-    private var lastNotifText = ""
+    private var lastNotifSig = ""
+    private var lastTileSig = ""
+    private var lastStatus: TimerStatus? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -102,7 +166,16 @@ class FocusWatchService : Service() {
         createChannels()
         WatchState.serviceRunning.value = true
         WatchState.watchEnabled.value = prefs.watchEnabled
-        goForeground()
+        lastFg = prefs.lastFg
+        overlay = FloatTimerOverlay(
+            this,
+            onToggle = { sendAction(this, ACTION_TIMER_TOGGLE) },
+            onStop = { sendAction(this, ACTION_TIMER_STOP) },
+            onOpenApp = { openMainApp() }
+        )
+        val st = TimerController.mirrorStatus(prefs)
+        lastStatus = st
+        goForeground(st)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -110,27 +183,51 @@ class FocusWatchService : Service() {
             ACTION_STOP_WATCH -> {
                 prefs.watchEnabled = false
                 WatchState.watchEnabled.value = false
-                stopWatch()
-                return START_NOT_STICKY
-            }
-            ACTION_RESUME_FROM_NOTIF -> {
-                scope.launch {
-                    TimerSync.resumeFromUser(this@FocusWatchService)
-                    lastStatusPoll = 0L
+                if (!hasSessionNow() && !prefs.floatTimerEnabled) {
+                    stopWatch()
+                    return START_NOT_STICKY
                 }
+                pushNotification()
+            }
+            ACTION_TIMER_START -> scope.launch {
+                TimerController.start(this@FocusWatchService, null)
+                refreshAfterAction()
+            }
+            ACTION_TIMER_PAUSE -> scope.launch {
+                TimerController.pause(this@FocusWatchService)
+                refreshAfterAction()
+            }
+            ACTION_TIMER_RESUME -> scope.launch {
+                TimerSync.resumeFromUser(this@FocusWatchService)
+                refreshAfterAction()
+            }
+            ACTION_TIMER_STOP -> scope.launch {
+                TimerController.stop(this@FocusWatchService)
+                refreshAfterAction()
+            }
+            ACTION_TIMER_TOGGLE -> scope.launch {
+                TimerController.toggle(this@FocusWatchService)
+                refreshAfterAction()
+            }
+            ACTION_RESUME_FROM_NOTIF -> scope.launch {
+                TimerSync.resumeFromUser(this@FocusWatchService)
+                refreshAfterAction()
+            }
+            ACTION_REFRESH -> {
+                // 알림·플로팅 버튼 설정 변경을 즉시 반영
+                lastStatusPoll = 0L
             }
         }
-        if (!prefs.watchEnabled) {
-            stopWatch()
-            return START_NOT_STICKY
-        }
-        goForeground()
+        val st = TimerController.mirrorStatus(prefs)
+        goForeground(st)
         ensureLoop()
         return START_STICKY
     }
 
     override fun onDestroy() {
         loopJob?.cancel()
+        overlay?.hide()
+        overlay = null
         scope.cancel()
         WatchState.serviceRunning.value = false
         try {
@@ -140,9 +237,11 @@ class FocusWatchService : Service() {
         super.onDestroy()
     }
 
+    private fun hasSessionNow(): Boolean = TimerController.mirrorStatus(prefs).hasSession
+
     private fun createChannels() {
-        val ongoing = NotificationChannel(CH_ONGOING, "집중 감시 상태", NotificationManager.IMPORTANCE_LOW).apply {
-            description = "허용 앱 감시 상태를 조용히 표시해요"
+        val ongoing = NotificationChannel(CH_ONGOING, "스톱워치·집중 감시", NotificationManager.IMPORTANCE_LOW).apply {
+            description = "공부 스톱워치 컨트롤과 허용 앱 집중 감시 상태를 조용히 표시해요"
             setShowBadge(false)
             setSound(null, null)
             enableVibration(false)
@@ -156,33 +255,37 @@ class FocusWatchService : Service() {
         nm.createNotificationChannel(pause)
     }
 
-    private fun statusText(): String {
-        val granted = WatchState.usageGranted.value || Usage.hasUsageAccess(this)
-        return when {
-            !granted -> "사용 정보 접근 권한이 필요해요 — 눌러서 설정하기"
-            prefs.pausedByNative -> "일시정지됨 · " + (WatchState.pausedApp.value ?: Usage.labelFor(this, prefs.pausedPkg)) + " 열림"
-            WatchState.timerRunning.value -> "측정 중 · " + subjectName(WatchState.timerSubject.value)
-            else -> "감시 중 — 스톱워치를 시작하면 기록해요"
-        }
+    private fun watchNote(): String = when {
+        !prefs.watchEnabled -> ""
+        prefs.pausedByNative -> " · " + (WatchState.pausedApp.value ?: Usage.labelFor(this, prefs.pausedPkg)) + " 열림"
+        !(WatchState.usageGranted.value || Usage.hasUsageAccess(this)) -> " · 사용 정보 접근 권한 필요"
+        else -> " · 집중 감시 켜짐"
     }
 
-    private fun buildOngoing(text: String): Notification {
-        val open = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java),
+    private fun servicePendingIntent(action: String, code: Int): PendingIntent =
+        PendingIntent.getService(
+            this, code,
+            Intent(this, FocusWatchService::class.java).setAction(action),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val stop = PendingIntent.getService(
-            this, 1, Intent(this, FocusWatchService::class.java).setAction(ACTION_STOP_WATCH),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val settings = PendingIntent.getActivity(
+
+    private fun settingsPendingIntent(): PendingIntent =
+        PendingIntent.getActivity(
             this, 2, Intent(this, SettingsActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        return NotificationCompat.Builder(this, CH_ONGOING)
+
+    private fun buildOngoing(st: TimerStatus, now: Long): Notification {
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val elapsed = st.elapsedAt(now)
+        val time = fmtHMS(elapsed)
+        val sub = subjectName(st.subject)
+        val note = watchNote()
+        val b = NotificationCompat.Builder(this, CH_ONGOING)
             .setSmallIcon(R.drawable.ic_stat_focus)
-            .setContentTitle("CPA 6M 집중 감시")
-            .setContentText(text)
             .setOnlyAlertOnce(true)
             .setOngoing(true)
             .setSilent(true)
@@ -190,34 +293,74 @@ class FocusWatchService : Service() {
             .setContentIntent(open)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-            .addAction(0, "설정", settings)
-            .addAction(0, "감시 중지", stop)
-            .build()
+            .setColor(subjectColor(st.subject))
+        when {
+            st.running -> {
+                b.setContentTitle("$sub · 측정 중")
+                    .setContentText("$time$note")
+                    .addAction(0, "일시정지", servicePendingIntent(ACTION_TIMER_PAUSE, 21))
+                    .addAction(0, "종료(저장)", servicePendingIntent(ACTION_TIMER_STOP, 22))
+                    .addAction(0, "설정", settingsPendingIntent())
+            }
+            st.hasSession -> {
+                b.setContentTitle("$sub · 일시정지")
+                    .setContentText("$time$note · 재개 또는 종료(저장)")
+                    .addAction(0, "재개", servicePendingIntent(ACTION_TIMER_RESUME, 23))
+                    .addAction(0, "종료(저장)", servicePendingIntent(ACTION_TIMER_STOP, 24))
+                    .addAction(0, "설정", settingsPendingIntent())
+            }
+            else -> {
+                b.setContentTitle("CPA 6M 스톱워치")
+                    .setContentText("$time · $sub · 대기 — 시작을 눌러 측정$note")
+                    .addAction(0, "시작", servicePendingIntent(ACTION_TIMER_START, 25))
+                    .addAction(0, "설정", settingsPendingIntent())
+                    .addAction(0, "감시 중지", servicePendingIntent(ACTION_STOP_WATCH, 26))
+            }
+        }
+        return b.build()
     }
 
-    private fun goForeground() {
-        val text = statusText()
-        lastNotifText = text
+    private fun goForeground(st: TimerStatus = TimerController.mirrorStatus(prefs)) {
+        lastStatus = st
+        val now = System.currentTimeMillis()
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
         } else {
             0
         }
         try {
-            ServiceCompat.startForeground(this, NOTIF_ONGOING, buildOngoing(text), type)
+            ServiceCompat.startForeground(this, NOTIF_ONGOING, buildOngoing(st, now), type)
         } catch (e: Exception) {
             Log.w(TAG, "startForeground failed", e)
         }
+        lastNotifSig = notifSig(st, now)
+    }
+
+    /** 상태가 바뀌거나 경과 시간(초)이 바뀔 때만 알림을 다시 그린다 */
+    private fun refreshNotification(st: TimerStatus, now: Long = System.currentTimeMillis()) {
+        val sig = notifSig(st, now)
+        if (sig == lastNotifSig) return
+        lastNotifSig = sig
+        try {
+            nm.notify(NOTIF_ONGOING, buildOngoing(st, now))
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun notifSig(st: TimerStatus, now: Long): String {
+        val sec = st.elapsedAt(now) / 1000
+        return listOf(
+            st.running, st.subject, st.hasSession, sec,
+            prefs.pausedByNative, WatchState.pausedApp.value ?: "",
+            prefs.watchEnabled, WatchState.usageGranted.value,
+            prefs.floatTimerEnabled
+        ).joinToString("|")
     }
 
     private fun pushNotification() {
-        val text = statusText()
-        if (text == lastNotifText) return
-        lastNotifText = text
-        try {
-            nm.notify(NOTIF_ONGOING, buildOngoing(text))
-        } catch (_: Exception) {
-        }
+        lastNotifSig = ""
+        val st = TimerController.mirrorStatus(prefs)
+        refreshNotification(st)
     }
 
     private fun postPauseNotification(label: String) {
@@ -232,6 +375,7 @@ class FocusWatchService : Service() {
             this, 11, Intent(this, SettingsActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val resume = servicePendingIntent(ACTION_TIMER_RESUME, 12)
         val text = if (prefs.autoResume) {
             "$label 열림 — 허용 앱으로 돌아가면 자동으로 다시 측정해요"
         } else {
@@ -245,6 +389,7 @@ class FocusWatchService : Service() {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(open)
+            .addAction(0, "지금 재개", resume)
             .addAction(0, "허용 앱 관리", manage)
             .build()
         try {
@@ -269,6 +414,7 @@ class FocusWatchService : Service() {
 
     private fun stopWatch() {
         cancelPauseNotification(this)
+        overlay?.hide()
         WatchState.serviceRunning.value = false
         loopJob?.cancel()
         try {
@@ -333,20 +479,56 @@ class FocusWatchService : Service() {
 
     private suspend fun tick() {
         val now = System.currentTimeMillis()
-        if (!prefs.watchEnabled) {
-            stopWatch()
-            return
-        }
         val granted = Usage.hasUsageAccess(this)
         if (WatchState.usageGranted.value != granted) WatchState.usageGranted.value = granted
-        if (!granted) {
-            pushNotification()
-            return
+
+        val interactive = power.isInteractive && !keyguard.isKeyguardLocked
+
+        if (prefs.watchEnabled && granted && interactive) {
+            watchTick(now)
+        } else if (!prefs.watchEnabled && prefs.floatTimerEnabled && granted && interactive) {
+            // 감시가 꺼져 있어도 플로팅 버튼을 본 앱 화면에서는 숨기려면 현재 앱을 알아야 한다
+            if (now - lastEventTime > 30_000L) {
+                initCursor(now)
+            } else {
+                val newFg = pollForeground(now)
+                if (!newFg.isNullOrEmpty() && newFg != lastFg) {
+                    lastFg = newFg
+                    prefs.lastFg = newFg
+                }
+            }
         }
 
-        // 화면 꺼짐·잠금 상태: 책/태블릿으로 공부 중일 수 있으니 건드리지 않는다
-        if (!power.isInteractive || keyguard.isKeyguardLocked) return
+        // 스톱워치 상태 동기화 (웹앱 ↔ 미러). 실행 중엔 더 자주.
+        // 주의: 미러만 보고 pausedByNative를 해제하면 WebView가 내려간 사이 잘못 풀리므로,
+        // 웹앱 상태를 실제로 읽었을 때(web != null)만 해제한다.
+        val runningNow = WatchState.timerRunning.value
+        val gap = if (runningNow) 500L else 1000L
+        if (now - lastStatusPoll >= gap) {
+            lastStatusPoll = now
+            val web = Bridge.status()
+            val st = if (web != null) {
+                TimerController.storeMirror(prefs, web)
+                web
+            } else {
+                TimerController.mirrorStatus(prefs, now)
+            }
+            lastStatus = st
+            if (web != null && prefs.pausedByNative && web.running) clearPausedState(notify = false)
+            updateTileIfChanged(st)
+        }
 
+        val cur = TimerController.mirrorStatus(prefs, now)
+        lastStatus = cur
+        refreshNotification(cur, now)
+        updateOverlay(cur, now)
+
+        if (!prefs.watchEnabled && !prefs.floatTimerEnabled && !cur.hasSession) {
+            stopWatch()
+        }
+    }
+
+    private suspend fun watchTick(now: Long) {
         val newFg = pollForeground(now)
         if (!newFg.isNullOrEmpty() && newFg != lastFg) {
             lastFg = newFg
@@ -369,51 +551,33 @@ class FocusWatchService : Service() {
             candidatePkg = null
             candidateHandled = false
             if (prefs.pausedByNative && prefs.autoResume && Usage.canTriggerResume(this, prefs, fg)) {
-                val st = Bridge.status()
-                if (st != null) {
-                    if (st.running) {
+                val web = Bridge.status()
+                if (web != null) {
+                    if (web.running) {
                         clearPausedState(notify = false)
-                    } else if (prefs.pausedAccumMs >= 0 && st.accumulatedMs == prefs.pausedAccumMs) {
-                        if (Bridge.resume()) clearPausedState(notify = true)
+                    } else if (prefs.pausedAccumMs >= 0 && web.accumulatedMs == prefs.pausedAccumMs) {
+                        val next = TimerController.resume(this)
+                        if (next.running) clearPausedState(notify = true)
                     } else {
                         // 사용자가 앱에서 직접 종료·전환한 경우 → 자동 재개하지 않고 상태만 정리
                         clearPausedState(notify = false)
                     }
                 }
+                // web == null: 페이지가 내려가 있음 — pendingPauseAt 보정을 기다린다
             }
-        }
-
-        if (now - lastStatusPoll >= 1500L) {
-            lastStatusPoll = now
-            val st = Bridge.status()
-            if (st != null) {
-                WatchState.timerRunning.value = st.running
-                WatchState.timerSubject.value = st.subject
-                if (prefs.pausedByNative && st.running) clearPausedState(notify = false)
-            }
-            pushNotification()
         }
     }
 
     private suspend fun pauseForDisallowed(fg: String) {
-        val st = Bridge.status()
-        if (st == null) {
-            // WebView가 없거나 아직 준비 전 — 시각을 남겨 두고 페이지가 뜰 때 보정한다
-            prefs.pendingPauseAt = System.currentTimeMillis()
-            prefs.pausedByNative = true
-            prefs.pausedPkg = fg
-            prefs.pausedAccumMs = -1L
-            markPausedUi(fg)
-            return
-        }
+        val st = TimerController.readStatus(this, prefs)
         if (!st.running) return // 측정 중이 아니면 멈출 것도 없다
 
         val did = Bridge.pause()
-        if (did) {
-            val st2 = Bridge.status()
+        if (did == true) {
+            val st2 = TimerController.readStatus(this, prefs)
             prefs.pausedByNative = true
             prefs.pausedPkg = fg
-            prefs.pausedAccumMs = st2?.accumulatedMs ?: -1L
+            prefs.pausedAccumMs = st2.accumulatedMs
             prefs.pendingPauseAt = 0L
             markPausedUi(fg)
         } else {
@@ -442,5 +606,43 @@ class FocusWatchService : Service() {
         cancelPauseNotification(this)
         if (notify) vibrateShort(25)
         pushNotification()
+    }
+
+    private fun updateTileIfChanged(st: TimerStatus) {
+        val sig = listOf(st.running, st.subject, st.hasSession, st.accumulatedMs).joinToString("|")
+        if (sig == lastTileSig) return
+        lastTileSig = sig
+        QuickTileService.requestRefresh(this)
+    }
+
+    private fun updateOverlay(st: TimerStatus, now: Long) {
+        val o = overlay ?: return
+        val can = prefs.floatTimerEnabled && Settings.canDrawOverlays(this)
+        val visible = can && lastFg != packageName
+        o.show(visible)
+        if (visible) o.update(st, now)
+    }
+
+    private fun openMainApp() {
+        try {
+            val i = Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            startActivity(i)
+        } catch (e: Exception) {
+            Log.w(TAG, "openMainApp failed", e)
+        }
+    }
+
+    private suspend fun refreshAfterAction() {
+        lastStatusPoll = 0L
+        val st = TimerController.mirrorStatus(prefs)
+        lastStatus = st
+        updateTileIfChanged(st)
+        refreshNotification(st)
+        val now = System.currentTimeMillis()
+        updateOverlay(st, now)
+        if (!prefs.watchEnabled && !prefs.floatTimerEnabled && !st.hasSession) {
+            stopWatch()
+        }
     }
 }

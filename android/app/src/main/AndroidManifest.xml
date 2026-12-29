@@ -19,6 +19,8 @@
     <!-- 인앱 업데이트(APK 다운로드 → 시스템 설치 화면) -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- 선택형 플로팅 미니 타이머 버튼(다른 앱 위에 표시). 사용자가 설정에서 켤 때만 권한을 요청한다 -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <application
         android:allowBackup="false"
@@ -55,7 +57,21 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="focus watch: reads foreground app via usage stats to pause the study stopwatch outside the allowed app list" />
+                android:value="focus watch and study timer: reads foreground app via usage stats to auto-pause the study stopwatch outside the allowed app list, and keeps start/pause/resume/stop controls in the ongoing notification and an optional floating mini timer" />
+        </service>
+
+        <service
+            android:name=".QuickTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_focus"
+            android:label="공부 타이머"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
         </service>
 
         <provider
