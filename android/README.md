@@ -42,9 +42,7 @@ cd android
   keyAlias=cpa6m
   keyPassword=...
   ```
-- GitHub Actions 워크플로 템플릿은 `android/ci/build-apk.yml`에 있다. GitHub App 토큰에 `workflows` 권한이 없어 `.github/workflows/build-apk.yml`로 바로 커밋하지 못했으므로, 이 파일을 `.github/workflows/build-apk.yml`로 한 번 복사해 두면 그때부터 `android/**` 변경 시 자동 빌드된다.
-  - 저장소 Secrets에 `CPA6M_KEYSTORE_B64`(keystore base64), `CPA6M_STORE_PASSWORD`, `CPA6M_KEY_ALIAS`, `CPA6M_KEY_PASSWORD`가 있으면 → 고정 키로 서명 + `android-v<versionName>` Release 자동 게시.
-  - 없으면 → unsigned release APK를 아티팩트로 올린다. 이 경우 저장소 밖 고정 키로 `zipalign` → `apksigner sign` 후 Release에 첨부한다.
+- GitHub Actions 워크플로 `.github/workflows/build-apk.yml`이 활성화되어 있다. `versionCode`와 `versionName`을 올려 `main`에 푸시하면 등록된 Actions Secrets 4개로 APK에 서명하고 `android-v<versionName>` 릴리스에 APK와 SHA-256 검증 파일을 자동 게시한다. PR과 수동 실행에서는 빌드 아티팩트만 업로드한다.
 - 덮어쓰기 업데이트: 같은 고정 키로 서명하고 `versionCode`만 올리면 된다 (SettingsActivity·Release 태그는 `android-v` 접두사 유지).
 
 ## 버전 올리기
