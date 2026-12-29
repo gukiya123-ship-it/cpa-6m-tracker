@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">CPA 6M 트래커</string>
+    <string name="widget_label">공부 스톱워치</string>
+    <string name="widget_description">과목 배지·실시간 스톱워치·시작/일시정지/종료 버튼을 홈 화면에서 바로 조작해요</string>
 </resources>

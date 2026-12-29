@@ -137,6 +137,7 @@ class MainActivity : ComponentActivity() {
                 while (true) {
                     syncBarsFromPage()
                     ensureServiceIfTimerRunning()
+                    TimerWidgetProvider.updateIfChanged(this@MainActivity)
                     delay(1200)
                 }
             }
@@ -164,7 +165,10 @@ class MainActivity : ComponentActivity() {
         syncBarsFromPage()
         // 설정에서 플로팅 타이머 권한을 허용하고 돌아온 경우 등 — 서비스가 꺼져 있으면 다시 띄운다
         if (needsService()) FocusWatchService.start(this)
-        lifecycleScope.launch { TimerSync.reconcileOnPageReady(this@MainActivity) }
+        lifecycleScope.launch {
+            TimerSync.reconcileOnPageReady(this@MainActivity)
+            TimerWidgetProvider.updateAll(this@MainActivity)
+        }
         // 업데이트 설치 권한 설정에서 돌아온 경우 설치 화면을 다시 연다
         val apk = pendingInstallApk
         if (apk != null && packageManager.canRequestPackageInstalls()) {
@@ -212,6 +216,7 @@ class MainActivity : ComponentActivity() {
                 injectDownloadHook()
                 lifecycleScope.launch {
                     TimerSync.reconcileOnPageReady(this@MainActivity)
+                    TimerWidgetProvider.updateAll(this@MainActivity)
                     syncBarsFromPage()
                 }
             }

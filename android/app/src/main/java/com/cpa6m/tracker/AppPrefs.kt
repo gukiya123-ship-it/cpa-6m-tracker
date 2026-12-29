@@ -88,6 +88,15 @@ class AppPrefs(context: Context) {
         get() = sp.getLong("timer_accumulated_ms", 0L)
         set(v) = sp.edit().putLong("timer_accumulated_ms", v).apply()
 
+    /** 웹앱이 마지막으로 알려준 '오늘' 날짜 키(yyyy-MM-dd)와 오늘 기록된 총 공부 초(로그 합) — 위젯 표시용 */
+    var timerTodayKey: String
+        get() = sp.getString("timer_today_key", "") ?: ""
+        set(v) = sp.edit().putString("timer_today_key", v).apply()
+
+    var timerTodaySec: Long
+        get() = sp.getLong("timer_today_sec", 0L)
+        set(v) = sp.edit().putLong("timer_today_sec", v).apply()
+
     /** WebView가 내려가 있는 동안 누른 알림·타일·플로팅 동작을 페이지가 뜰 때 재생할 큐(JSON 배열) */
     var pendingTimerOps: String
         get() = sp.getString("pending_timer_ops", "[]") ?: "[]"

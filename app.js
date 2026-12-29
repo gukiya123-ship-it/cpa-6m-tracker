@@ -3360,14 +3360,15 @@
     // 안드로이드 래퍼(APK) 전용 최소 제어 핸들 — 허용 앱 밖으로 나가면 스톱워치를 정확히 일시정지·재개한다.
     // 일반 브라우저에서는 아무도 호출하지 않으므로 화면·데이터에 영향이 없다.
     window.__cpaNativeControl = {
-      version: 2,
+      version: 3,
       status: function () {
         const t = state.timer;
         const ms = timerElapsedMs();
         return {
           running: !!t.running, subject: t.subject || 'audit',
           startedAt: t.startedAt || 0, accumulatedMs: t.accumulatedMs || 0,
-          elapsedMs: ms, hasSession: !!t.running || (t.accumulatedMs || 0) > 0
+          elapsedMs: ms, hasSession: !!t.running || (t.accumulatedMs || 0) > 0,
+          todaySec: dayTotal(todayKey()), todayKey: todayKey()
         };
       },
       // 과목 전환(측정 중에는 웹에서 직접) — 알림·타일·플로팅 버튼에서 과목 고를 때

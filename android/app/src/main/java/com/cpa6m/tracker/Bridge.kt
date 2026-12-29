@@ -17,7 +17,11 @@ data class TimerStatus(
     val startedAt: Long,
     val accumulatedMs: Long,
     val elapsedMs: Long = accumulatedMs,
-    val hasSession: Boolean = running || accumulatedMs > 0
+    val hasSession: Boolean = running || accumulatedMs > 0,
+    /** 오늘 기록된 총 공부 초(웹앱 logs 합계 · 위젯 '오늘' 표시용) */
+    val todaySec: Long = 0L,
+    /** todaySec 이 기준으로 삼은 날짜(yyyy-MM-dd) */
+    val todayKey: String = ""
 ) {
     /** 기준 시각 기준 경과 ms (실행 중이면 startedAt부터 흐른 시간을 더한다) */
     fun elapsedAt(now: Long): Long =
@@ -90,7 +94,9 @@ object Bridge {
             startedAt = d.optLong("startedAt"),
             accumulatedMs = acc,
             elapsedMs = d.optLong("elapsedMs", acc),
-            hasSession = d.optBoolean("hasSession", running || acc > 0)
+            hasSession = d.optBoolean("hasSession", running || acc > 0),
+            todaySec = d.optLong("todaySec", 0L),
+            todayKey = d.optString("todayKey", "")
         )
     }
 

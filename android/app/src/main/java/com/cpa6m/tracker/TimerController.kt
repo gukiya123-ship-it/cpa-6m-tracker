@@ -3,6 +3,10 @@ package com.cpa6m.tracker
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.roundToLong
 
 /**
  * 스톱워치 상태를 웹앱(window.__cpaNativeControl)과 네이티브 미러(AppPrefs) 사이에서 맞추고,
@@ -15,18 +19,26 @@ import org.json.JSONObject
 object TimerController {
     val SUBJECTS = listOf("audit", "cost", "fin", "adv")
 
+    /** 기기 로컬 날짜 키(yyyy-MM-dd) — 웹앱 todayKey() 와 같은 형식 */
+    fun todayKey(now: Long = System.currentTimeMillis()): String =
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(now))
+
     fun mirrorStatus(prefs: AppPrefs, now: Long = System.currentTimeMillis()): TimerStatus {
         val running = prefs.timerRunning && prefs.timerStartedAt > 0
         val acc = prefs.timerAccumulatedMs.coerceAtLeast(0)
         val started = if (running) prefs.timerStartedAt else 0L
         val elapsed = acc + if (running) (now - started).coerceAtLeast(0) else 0
+        val key = todayKey(now)
+        val todaySec = if (prefs.timerTodayKey == key) prefs.timerTodaySec.coerceAtLeast(0) else 0L
         return TimerStatus(
             running = running,
             subject = prefs.timerSubject.takeIf { it in SUBJECTS } ?: "audit",
             startedAt = started,
             accumulatedMs = acc,
             elapsedMs = elapsed,
-            hasSession = running || elapsed > 0
+            hasSession = running || elapsed > 0,
+            todaySec = todaySec,
+            todayKey = key
         )
     }
 
@@ -37,10 +49,25 @@ object TimerController {
         val started = if (st.running) st.startedAt else 0L
         if (prefs.timerStartedAt != started) prefs.timerStartedAt = started
         if (prefs.timerAccumulatedMs != st.accumulatedMs) prefs.timerAccumulatedMs = st.accumulatedMs
+        if (st.todayKey.isNotBlank()) {
+            if (prefs.timerTodayKey != st.todayKey) prefs.timerTodayKey = st.todayKey
+            if (prefs.timerTodaySec != st.todaySec) prefs.timerTodaySec = st.todaySec
+        }
         WatchState.timerRunning.value = st.running
         WatchState.timerSubject.value = subj
         WatchState.timerStartedAt.value = started
         WatchState.timerAccumulatedMs.value = st.accumulatedMs
+    }
+
+    /** 미러만으로 동작할 때 오늘 기록(초)에 더한다. 날짜가 바뀌었으면 0부터 새로 센다. */
+    private fun addTodaySec(prefs: AppPrefs, at: Long, sec: Long) {
+        if (sec <= 0) return
+        val key = todayKey(at)
+        if (prefs.timerTodayKey != key) {
+            prefs.timerTodayKey = key
+            prefs.timerTodaySec = 0L
+        }
+        prefs.timerTodaySec = prefs.timerTodaySec + sec
     }
 
     private fun syncFlowsFromPrefs(prefs: AppPrefs) {
@@ -104,18 +131,23 @@ object TimerController {
                 }
             }
             "stop" -> {
-                if (prefs.timerRunning) {
-                    val s = prefs.timerStartedAt
-                    val add = if (s > 0) (at - s).coerceAtLeast(0) else 0
-                    prefs.timerAccumulatedMs = prefs.timerAccumulatedMs + add
-                }
+                // 웹앱 stopTimer 와 같음: 20초 이상이면 오늘 기록에 누적(초)하고 초기화
+                val s = prefs.timerStartedAt
+                val elapsed = prefs.timerAccumulatedMs.coerceAtLeast(0) +
+                    if (prefs.timerRunning && s > 0) (at - s).coerceAtLeast(0) else 0
+                if (elapsed >= 20000L) addTodaySec(prefs, at, (elapsed / 1000.0).roundToLong())
                 prefs.timerRunning = false
                 prefs.timerStartedAt = 0
                 prefs.timerAccumulatedMs = 0
             }
             "subject" -> {
-                if (!subject.isNullOrBlank() && subject in SUBJECTS && !prefs.timerRunning && prefs.timerAccumulatedMs == 0L) {
+                // 웹앱 selectTimerSubject 와 같음: 측정 중이 아니면 전환, 20초 이상 누적은 오늘 기록에 반영 후 초기화
+                if (!subject.isNullOrBlank() && subject in SUBJECTS && !prefs.timerRunning) {
+                    val acc = prefs.timerAccumulatedMs.coerceAtLeast(0)
+                    if (acc >= 20000L) addTodaySec(prefs, at, (acc / 1000.0).roundToLong())
                     prefs.timerSubject = subject
+                    prefs.timerAccumulatedMs = 0
+                    prefs.timerStartedAt = 0
                 }
             }
         }
@@ -123,8 +155,11 @@ object TimerController {
 
     /** 웹앱에 동작을 보내고 결과를 미러에 저장. 브리지가 없으면 미러에 적용 + 재생 큐에 추가 */
     private suspend fun perform(ctx: Context, prefs: AppPrefs, op: String, subject: String?, at: Long): TimerStatus {
+        // start 는 시작 시점의 과목을 확정해 두어야 오프라인 큐 재생 때 과목이 바뀌지 않는다
+        val resolvedSubject = subject?.takeIf { it in SUBJECTS } ?: prefs.timerSubject.takeIf { it in SUBJECTS } ?: "audit"
+        val opSubject = if (op == "start") resolvedSubject else subject
         val result: Any? = when (op) {
-            "start" -> Bridge.start(subject?.takeIf { it in SUBJECTS } ?: prefs.timerSubject.takeIf { it in SUBJECTS } ?: "audit", at)
+            "start" -> Bridge.start(resolvedSubject, at)
             "resume" -> Bridge.resume(at)
             "pause" -> Bridge.pause(at)
             "stop" -> Bridge.stop(at)
@@ -132,8 +167,8 @@ object TimerController {
             else -> null
         }
         if (result == null) {
-            applyMirrorOp(prefs, op, subject, at)
-            enqueue(prefs, op, subject, at)
+            applyMirrorOp(prefs, op, opSubject, at)
+            enqueue(prefs, op, opSubject, at)
             syncFlowsFromPrefs(prefs)
             return mirrorStatus(prefs)
         }

@@ -36,6 +36,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -172,6 +173,7 @@ private fun SettingsScreen(prefs: AppPrefs) {
     var overlayPending by remember { mutableStateOf(false) }
     var updateMsg by remember { mutableStateOf<String?>(null) }
     var checking by remember { mutableStateOf(false) }
+    var widgetMsg by remember { mutableStateOf<String?>(null) }
 
     val paused by WatchState.paused.collectAsState()
     val pausedApp by WatchState.pausedApp.collectAsState()
@@ -410,6 +412,39 @@ private fun SettingsScreen(prefs: AppPrefs) {
                         "켜면 인강·PDF 등 다른 앱 위에 작은 알약 버튼이 떠요. 알약(또는 시작·일시정지)을 누르면 측정 토글, 종료는 오늘 기록에 저장, 앱은 이 앱을 열어요. 본 앱 화면에서는 숨겨요.",
                         fontSize = 12.5.sp, color = Sub, lineHeight = 18.sp
                     )
+                }
+            }
+
+            item { Spacer(Modifier.height(10.dp)) }
+
+            item {
+                CardBox {
+                    Text("홈 화면 스톱워치 위젯", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Ink)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "홈 화면에서 과목 배지·실시간 시간·시작/일시정지/재개/종료를 바로 조작해요. 배지(대기·일시정지 중)를 누르면 과목이 감사→원가→재관→중급 순으로 바뀌고, 시간과 카드 영역을 누르면 앱이 열려요. 위젯은 세로로 늘이지면 4×2 전체 모양, 줄이면 4×1 컴팩트 모양으로 바뀌어요.",
+                        fontSize = 12.5.sp, color = Sub, lineHeight = 18.sp
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = {
+                            val ok = TimerWidgetProvider.requestPin(ctx)
+                            widgetMsg = if (ok) {
+                                "홈 화면에 위젯을 놓을 수 있어요 — 뜨는 확인 창에서 '추가'를 누르세요"
+                            } else {
+                                "이 런처는 위젯 바로 고정을 지원하지 않아요. 홈 화면을 길게 눌러 '위젯' → 'CPA 6M 트래커'에서 추가하세요"
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().height(46.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Primary, contentColor = Color.White)
+                    ) {
+                        Text("홈 화면에 위젯 추가", fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    widgetMsg?.let {
+                        Spacer(Modifier.height(6.dp))
+                        Text(it, fontSize = 12.5.sp, color = Sub, lineHeight = 18.sp)
+                    }
                 }
             }
 

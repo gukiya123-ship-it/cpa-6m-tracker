@@ -52,6 +52,7 @@ class FocusWatchService : Service() {
         const val ACTION_TIMER_RESUME = "com.cpa6m.tracker.action.TIMER_RESUME"
         const val ACTION_TIMER_STOP = "com.cpa6m.tracker.action.TIMER_STOP"
         const val ACTION_TIMER_TOGGLE = "com.cpa6m.tracker.action.TIMER_TOGGLE"
+        const val ACTION_TIMER_CYCLE_SUBJECT = "com.cpa6m.tracker.action.TIMER_CYCLE_SUBJECT"
         const val ACTION_REFRESH = "com.cpa6m.tracker.action.REFRESH"
         private const val CH_ONGOING = "watch_ongoing"
         private const val CH_PAUSE = "watch_pause"
@@ -207,6 +208,16 @@ class FocusWatchService : Service() {
             }
             ACTION_TIMER_TOGGLE -> scope.launch {
                 TimerController.toggle(this@FocusWatchService)
+                refreshAfterAction()
+            }
+            ACTION_TIMER_CYCLE_SUBJECT -> scope.launch {
+                // 홈 화면 위젯의 과목 배지 탭: 대기·일시정지 중이면 다음 과목으로(감사→원가→재관→중급)
+                val cur = TimerController.readStatus(this@FocusWatchService, prefs)
+                if (!cur.running) {
+                    val idx = TimerController.SUBJECTS.indexOf(cur.subject).let { if (it < 0) 0 else it }
+                    val next = TimerController.SUBJECTS[(idx + 1) % TimerController.SUBJECTS.size]
+                    TimerController.setSubject(this@FocusWatchService, next)
+                }
                 refreshAfterAction()
             }
             ACTION_RESUME_FROM_NOTIF -> scope.launch {
@@ -422,6 +433,7 @@ class FocusWatchService : Service() {
         } catch (_: Exception) {
         }
         stopSelf()
+        TimerWidgetProvider.updateAll(this)
     }
 
     private fun ensureLoop() {
@@ -522,6 +534,7 @@ class FocusWatchService : Service() {
         lastStatus = cur
         refreshNotification(cur, now)
         updateOverlay(cur, now)
+        TimerWidgetProvider.updateIfChanged(this)
 
         if (!prefs.watchEnabled && !prefs.floatTimerEnabled && !cur.hasSession) {
             stopWatch()
@@ -641,6 +654,7 @@ class FocusWatchService : Service() {
         refreshNotification(st)
         val now = System.currentTimeMillis()
         updateOverlay(st, now)
+        TimerWidgetProvider.updateAll(this)
         if (!prefs.watchEnabled && !prefs.floatTimerEnabled && !st.hasSession) {
             stopWatch()
         }

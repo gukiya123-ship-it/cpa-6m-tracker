@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 홈 화면 스톱워치 위젯 (다크 · Samsung One UI 다크 모드 등) -->
+    <color name="widget_bg">#1B1E2A</color>
+    <color name="widget_border">#2E3346</color>
+    <color name="widget_ink">#F4F6FB</color>
+    <color name="widget_sub">#A8B1C7</color>
+    <color name="widget_status_paused">#FFB020</color>
+    <color name="widget_on_accent">#11131C</color>
+    <color name="widget_btn_soft_bg">#2A2F42</color>
+    <color name="widget_stop_text">#FF8F8F</color>
+
+    <color name="widget_subject_audit">#FF7BA0</color>
+    <color name="widget_subject_audit_soft">#341B24</color>
+    <color name="widget_subject_cost">#59B2FF</color>
+    <color name="widget_subject_cost_soft">#13283D</color>
+    <color name="widget_subject_fin">#4DD8CF</color>
+    <color name="widget_subject_fin_soft">#103432</color>
+    <color name="widget_subject_adv">#FFB020</color>
+    <color name="widget_subject_adv_soft">#33260D</color>
+</resources>
