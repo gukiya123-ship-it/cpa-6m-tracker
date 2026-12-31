@@ -147,6 +147,8 @@
     s.settings.period = Object.assign({}, d.settings.period, s.settings.period || {});
     // v1.1.0: 공식 공고 기준 시험 첫날(2027-06-26)으로 D-day 정정 (v1.0.0 기본값 06-27만 교체, 사용자 지정 날짜는 유지)
     if (s.settings.period.exam === '2027-06-27') s.settings.period.exam = '2027-06-26';
+    // v2.1.6: 1단계 시작일을 2027-01-01(금)로 변경 (이전 기본값 2027-01-03만 교체, 사용자 지정 날짜는 유지)
+    if ((s.planRev || 0) < 3 && s.settings.period.start === '2027-01-03') s.settings.period.start = '2027-01-01';
     s.settings.goals = Object.assign({}, d.settings.goals, s.settings.goals || {});
     s.settings.costGuard = Object.assign({}, d.settings.costGuard, s.settings.costGuard || {});
     const oldSg = s.settings.subjectGoals || {};
@@ -318,10 +320,11 @@
     return Math.round(bs.reduce((a, b) => a + bookPct(b), 0) / bs.length);
   }
 
-  /* 주차 */
+  /* 주차 — 월~일 기준. 시작일이 월요일이면 그날, 아니면 시작일 이후 첫 월요일이 1주차 시작(1/1 금 시작 → 1주차 1/4~1/10) */
   function weekAnchor() {
     const p = period();
-    return parseKey(p.start).getDay() === 0 ? addDays(p.start, 1) : mondayOf(p.start);
+    const mon = mondayOf(p.start);
+    return mon === p.start ? p.start : addDays(mon, 7);
   }
   function currentWeekNum(k) {
     k = k || todayKey();
@@ -454,7 +457,7 @@
     const week = currentWeekNum(k);
     const context = {
       today: fullDateKR(k),
-      plan: week >= 1 && week <= 25 ? week + '주차 · ' + st.name : (week < 1 ? '시작 전' : '25주 종료'),
+      plan: week >= 1 && week <= 25 ? week + '주차 · ' + st.name : (week < 1 ? (st.num === 0 ? '시작 전' : '1주차 시작 전') : '25주 종료'),
       exam: '기출문제 연습',
       stats: '이번 주 ' + weekRangeLabel(mondayOf(k)),
       settings: PD.shortName + ' · v' + APP_VERSION
@@ -1177,7 +1180,7 @@
         weakCards[positions.get('weak')];
     } else {
       /* 25주차 — 범위 버튼(1~6 / 7~14 / 15~25) + 버튼형 주차 목록 → 탭하면 주차 체크 바텀시트 */
-      const cwText = cw >= 1 && cw <= 25 ? '이번 주 ' + cw + '주차' : (cw < 1 ? '개강 전' : '25주 종료');
+      const cwText = cw >= 1 && cw <= 25 ? '이번 주 ' + cw + '주차' : (cw < 1 ? (k >= p.start ? '1주차 ' + mdLabel(weekAnchor()) + ' 시작' : '개강 전') : '25주 종료');
       const ranges = [['1-6', '1~6주'], ['7-14', '7~14주'], ['15-25', '15~25주']];
       if (state.weeks.some(w => w.num > 25)) ranges.push(['26-99', '추가']);
       let rng = ranges.some(r => r[0] === ui.weeksRange) ? ui.weeksRange : null;
@@ -1203,8 +1206,9 @@
         const all = w.tasks.length;
         const complete = weekComplete(w);
         const isCur = w.num === cw;
+        const isNext = cw < 1 && k >= p.start && w.num === 1;
         return '<button type="button" class="week-tile' + (isCur ? ' current' : '') + (complete ? ' complete' : '') + '" data-action="week-open" data-num="' + w.num + '">' +
-          '<span class="wt-top"><b>' + w.num + '주차</b>' + (isCur ? '<i class="wt-now">이번 주</i>' : '') +
+          '<span class="wt-top"><b>' + w.num + '주차</b>' + (isCur ? '<i class="wt-now">이번 주</i>' : (isNext ? '<i class="wt-now">곧 시작</i>' : '')) +
             '<span class="wt-prog' + (complete ? ' done' : '') + '">' + (complete ? '✓ ' : '') + done + '/' + all + '</span></span>' +
           '<span class="wt-date">' + esc(w.dateText || '') + '</span>' +
           '<span class="wt-bar"><span style="width:' + (all ? Math.round((done / all) * 100) : 0) + '%"></span></span>' +
