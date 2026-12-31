@@ -377,7 +377,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun buildFab() {
-        val size = dp(42)
+        val size = dp(44)
         fab = TextView(this).apply {
             text = "감시"
             setTextColor(Color.WHITE)
