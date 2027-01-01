@@ -167,9 +167,15 @@ object TimerController {
             else -> null
         }
         if (result == null) {
+            // 페이지가 내려가 있는 동안 걸어 둔 일시정지가 아직 페이지에 적용되지 않았으면
+            // 재개·종료보다 먼저 적용되도록 큐 앞에 pause 를 넣는다 (안 그러면 멈춘 구간까지 시간이 더해진다)
+            if (WatchSyncLogic.needsPauseOpBefore(op, prefs.pendingPauseAt)) {
+                enqueue(prefs, "pause", null, prefs.pendingPauseAt)
+            }
             applyMirrorOp(prefs, op, opSubject, at)
             enqueue(prefs, op, opSubject, at)
             syncFlowsFromPrefs(prefs)
+            prefs.addDebug("op " + op + " queued (web 없음)")
             return mirrorStatus(prefs)
         }
         val st = Bridge.status() ?: mirrorStatus(prefs)

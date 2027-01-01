@@ -2,6 +2,9 @@ package com.cpa6m.tracker
 
 import android.content.Context
 import android.content.SharedPreferences
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /** 앱 환경설정 + 감시 상태 저장 (SharedPreferences, 앱 데이터로 영구 보존) */
 class AppPrefs(context: Context) {
@@ -120,6 +123,21 @@ class AppPrefs(context: Context) {
     var notifAsked: Boolean
         get() = sp.getBoolean("notif_asked", false)
         set(v) = sp.edit().putBoolean("notif_asked", v).apply()
+
+    /** 최근 집중 감시 동작 기록 (최신이 앞, 최대 40줄) — 안 멈춤 같은 문제 진단용 */
+    var debugLog: String
+        get() = sp.getString("debug_log", "") ?: ""
+        set(v) = sp.edit().putString("debug_log", v).apply()
+
+    fun addDebug(line: String) {
+        try {
+            val t = SimpleDateFormat("MM-dd HH:mm:ss", Locale.US).format(Date())
+            val next = (t + " " + line + "\n" + debugLog)
+                .lines().filter { it.isNotBlank() }.take(40).joinToString("\n")
+            debugLog = next
+        } catch (_: Exception) {
+        }
+    }
 
     fun clearPause() {
         pausedByNative = false

@@ -174,6 +174,7 @@ private fun SettingsScreen(prefs: AppPrefs) {
     var updateMsg by remember { mutableStateOf<String?>(null) }
     var checking by remember { mutableStateOf(false) }
     var widgetMsg by remember { mutableStateOf<String?>(null) }
+    var debugLog by remember { mutableStateOf(prefs.debugLog) }
 
     val paused by WatchState.paused.collectAsState()
     val pausedApp by WatchState.pausedApp.collectAsState()
@@ -206,6 +207,7 @@ private fun SettingsScreen(prefs: AppPrefs) {
             notifOk = hasNotifPermission(ctx)
             batteryOk = isIgnoringBattery(ctx)
             overlayOk = Settings.canDrawOverlays(ctx)
+            debugLog = prefs.debugLog
             delay(800)
         }
     }
@@ -514,6 +516,13 @@ private fun SettingsScreen(prefs: AppPrefs) {
                         Text("업데이트 확인", fontSize = 13.sp)
                     }
                     updateMsg?.let { Text(it, fontSize = 12.5.sp, color = Sub) }
+                    Spacer(Modifier.height(10.dp))
+                    Text("최근 감시 기록", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Sub)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        if (debugLog.isBlank()) "아직 기록이 없어요" else debugLog,
+                        fontSize = 11.sp, color = Sub, lineHeight = 16.sp
+                    )
                 }
             }
         }

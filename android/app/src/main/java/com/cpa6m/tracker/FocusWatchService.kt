@@ -518,15 +518,31 @@ class FocusWatchService : Service() {
         val gap = if (runningNow) 500L else 1000L
         if (now - lastStatusPoll >= gap) {
             lastStatusPoll = now
-            val web = Bridge.status()
+            var web = Bridge.status()
+            // WebView가 없거나 응답이 늦어 페이지에 걸지 못한 일시정지를 지금 적용한다.
+            // 적용하지 못하면 웹 상태로 미러를 덮지 않고 고정해 둔 '일시정지' 표시를 유지한다.
+            when (WatchSyncLogic.onWebStatusForPausedNative(prefs.pausedByNative, prefs.pendingPauseAt, web != null, web?.running == true)) {
+                WatchSyncLogic.WebPauseAction.APPLY_PENDING -> {
+                    web = applyPendingPauseToWeb()
+                }
+                WatchSyncLogic.WebPauseAction.MARK_APPLIED -> {
+                    prefs.pendingPauseAt = 0L
+                    web?.let { prefs.pausedAccumMs = it.accumulatedMs }
+                }
+                WatchSyncLogic.WebPauseAction.KEEP_FROZEN -> {
+                    web = null
+                }
+                WatchSyncLogic.WebPauseAction.NONE -> {}
+            }
             val st = if (web != null) {
                 TimerController.storeMirror(prefs, web)
+                // 일시정지가 페이지에 정상 적용된 뒤 페이지가 다시 측정 중이면 = 사용자가 앱에서 직접 재개
+                if (prefs.pausedByNative && prefs.pendingPauseAt <= 0L && web.running) clearPausedState(notify = false)
                 web
             } else {
                 TimerController.mirrorStatus(prefs, now)
             }
             lastStatus = st
-            if (web != null && prefs.pausedByNative && web.running) clearPausedState(notify = false)
             updateTileIfChanged(st)
         }
 
@@ -546,6 +562,7 @@ class FocusWatchService : Service() {
         if (!newFg.isNullOrEmpty() && newFg != lastFg) {
             lastFg = newFg
             prefs.lastFg = newFg
+            prefs.addDebug("fg → " + Usage.labelFor(this, newFg) + " (" + newFg + ")")
         }
         val fg = lastFg ?: return
 
@@ -564,19 +581,37 @@ class FocusWatchService : Service() {
             candidatePkg = null
             candidateHandled = false
             if (prefs.pausedByNative && prefs.autoResume && Usage.canTriggerResume(this, prefs, fg)) {
-                val web = Bridge.status()
+                var web = Bridge.status()
                 if (web != null) {
-                    if (web.running) {
-                        clearPausedState(notify = false)
-                    } else if (prefs.pausedAccumMs >= 0 && web.accumulatedMs == prefs.pausedAccumMs) {
-                        val next = TimerController.resume(this)
-                        if (next.running) clearPausedState(notify = true)
-                    } else {
-                        // 사용자가 앱에서 직접 종료·전환한 경우 → 자동 재개하지 않고 상태만 정리
-                        clearPausedState(notify = false)
+                    // 페이지에 아직 일시정지가 안 걸려 있으면(WebView가 없던 동안 멈춤) 먼저 적용한다
+                    when (WatchSyncLogic.onWebStatusForPausedNative(true, prefs.pendingPauseAt, true, web.running)) {
+                        WatchSyncLogic.WebPauseAction.APPLY_PENDING -> {
+                            web = applyPendingPauseToWeb()
+                        }
+                        WatchSyncLogic.WebPauseAction.MARK_APPLIED -> {
+                            prefs.pendingPauseAt = 0L
+                            prefs.pausedAccumMs = web.accumulatedMs
+                        }
+                        else -> {}
                     }
                 }
-                // web == null: 페이지가 내려가 있음 — pendingPauseAt 보정을 기다린다
+                val w = web
+                if (w != null) {
+                    when (WatchSyncLogic.onWebStatusForAutoResume(w.running, w.accumulatedMs, prefs.pausedAccumMs)) {
+                        WatchSyncLogic.AutoResumeAction.CLEAR_USER_RESUMED -> clearPausedState(notify = false)
+                        WatchSyncLogic.AutoResumeAction.RESUME -> {
+                            val next = TimerController.resume(this)
+                            if (next.running) {
+                                prefs.addDebug("auto-resume ← " + Usage.labelFor(this, fg))
+                                clearPausedState(notify = true)
+                            }
+                        }
+                        // 사용자가 앱에서 직접 종료·전환한 경우 → 자동 재개하지 않고 상태만 정리
+                        WatchSyncLogic.AutoResumeAction.CLEAR_USER_CHANGED -> clearPausedState(notify = false)
+                        WatchSyncLogic.AutoResumeAction.NONE -> {}
+                    }
+                }
+                // web == null: 페이지가 내려가 있음 — pendingPauseAt 보정(페이지가 뜰 때)을 기다린다
             }
         }
     }
@@ -585,20 +620,52 @@ class FocusWatchService : Service() {
         val st = TimerController.readStatus(this, prefs)
         if (!st.running) return // 측정 중이 아니면 멈출 것도 없다
 
-        val did = Bridge.pause()
-        if (did == true) {
-            val st2 = TimerController.readStatus(this, prefs)
+        val at = System.currentTimeMillis()
+        val did = Bridge.pauseAt(at) // 페이지가 살아 있으면 이 시각으로 정확히 멈춘다
+        val confirmed: TimerStatus? = if (did == true) Bridge.status() else null
+        if (did == true && (confirmed == null || !confirmed.running)) {
+            if (confirmed != null) TimerController.storeMirror(prefs, confirmed)
             prefs.pausedByNative = true
             prefs.pausedPkg = fg
-            prefs.pausedAccumMs = st2.accumulatedMs
+            prefs.pausedAccumMs = if (confirmed != null) confirmed.accumulatedMs
+                else WatchSyncLogic.frozenAccumulated(st.accumulatedMs, st.running, st.startedAt, at)
             prefs.pendingPauseAt = 0L
+            prefs.addDebug("pause " + Usage.labelFor(this, fg) + " bridge=ok " + fmtHMS(prefs.pausedAccumMs))
             markPausedUi(fg)
         } else {
-            prefs.pendingPauseAt = System.currentTimeMillis()
+            // WebView가 없거나(액티비티 종료) 응답이 늦어 페이지에 바로 걸지 못한 경우:
+            // 네이티브 미러를 '지금' 시각으로 즉시 고정해 알림·플로팅 버튼·위젯·퀵세팅 타일도 함께 멈춘다.
+            // 페이지가 뜨면 TimerSync 가 pendingPauseAt 시각으로 pauseAt 을 적용한다.
+            val frozen = WatchSyncLogic.frozenAccumulated(st.accumulatedMs, st.running, st.startedAt, at)
+            prefs.timerRunning = false
+            prefs.timerStartedAt = 0L
+            prefs.timerAccumulatedMs = frozen
+            prefs.pendingPauseAt = at
             prefs.pausedByNative = true
             prefs.pausedPkg = fg
-            prefs.pausedAccumMs = -1L
+            prefs.pausedAccumMs = frozen
+            WatchState.timerRunning.value = false
+            WatchState.timerAccumulatedMs.value = frozen
+            prefs.addDebug("pause " + Usage.labelFor(this, fg) + " bridge=queued " + fmtHMS(frozen))
             markPausedUi(fg)
+        }
+    }
+
+    /**
+     * 페이지에 예약된 일시정지(pendingPauseAt)를 적용하고, 페이지가 '멈춘' 상태로 확인되면 그 웹 상태를 돌려준다.
+     * 돌려주지 못하면(null) 호출한 쪽은 미러의 고정(일시정지) 표시를 유지해야 한다.
+     */
+    private suspend fun applyPendingPauseToWeb(): TimerStatus? {
+        val pending = prefs.pendingPauseAt
+        if (pending > 0L) Bridge.pauseAt(pending) // 이미 멈춰 있으면 false — 아래 status 로 확인
+        val st = Bridge.status()
+        return if (st != null && !st.running) {
+            prefs.pendingPauseAt = 0L
+            prefs.pausedAccumMs = st.accumulatedMs
+            prefs.addDebug("pending pause → page " + fmtHMS(st.accumulatedMs))
+            st
+        } else {
+            null
         }
     }
 
@@ -613,6 +680,7 @@ class FocusWatchService : Service() {
     }
 
     private fun clearPausedState(notify: Boolean) {
+        if (prefs.pausedByNative) prefs.addDebug("pause cleared")
         prefs.clearPause()
         WatchState.paused.value = false
         WatchState.pausedApp.value = null
